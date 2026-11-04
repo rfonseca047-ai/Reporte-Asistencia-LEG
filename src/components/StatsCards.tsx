@@ -1,11 +1,11 @@
 import React from 'react';
 import { VehicleRecord, DriverName } from '../types/vehicle';
-import { formatDecimalHours } from '../utils/dateUtils';
+import { formatDecimalHours, getRecordWeekKey, parseWeekKey } from '../utils/dateUtils';
 import { Clock, AlertTriangle, User, Calendar, CheckCircle2 } from 'lucide-react';
 
 interface StatsCardsProps {
   records: VehicleRecord[];
-  selectedWeek: number | 'all';
+  selectedWeek: string | number | 'all';
   selectedDriver: DriverName | 'all';
   onFilterPending: () => void;
   statusFilter: string;
@@ -18,9 +18,25 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
   onFilterPending,
   statusFilter,
 }) => {
+  // Compute human-friendly label for current week selection
+  const weekLabel = React.useMemo(() => {
+    if (selectedWeek === 'all') return 'Total Histórico';
+    if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
+      const parsed = parseWeekKey(selectedWeek);
+      if (parsed) return `Semana ${parsed.week} (${parsed.year})`;
+    }
+    return `Semana ${selectedWeek}`;
+  }, [selectedWeek]);
+
   // Calculate records for the selected week (or all if 'all')
-  const weekRecords =
-    selectedWeek === 'all' ? records : records.filter((r) => r.semana === selectedWeek);
+  const weekRecords = React.useMemo(() => {
+    if (selectedWeek === 'all') return records;
+    if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
+      return records.filter((r) => getRecordWeekKey(r) === selectedWeek);
+    }
+    const parsedNum = typeof selectedWeek === 'number' ? selectedWeek : parseInt(String(selectedWeek), 10);
+    return records.filter((r) => r.semana === parsedNum);
+  }, [records, selectedWeek]);
 
   // Enrique Grant hours (always calculated regardless of table driver tab)
   const enriqueHoursWeek = weekRecords
@@ -64,7 +80,7 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
             </span>
           </div>
           <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-sky-100 text-sky-700">
-            {selectedWeek === 'all' ? 'Total Histórico' : `Semana ${selectedWeek}`}
+            {weekLabel}
           </span>
         </div>
         <div className="mt-3 flex items-baseline gap-2">
@@ -94,7 +110,7 @@ export const StatsCards: React.FC<StatsCardsProps> = ({
             </span>
           </div>
           <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-purple-100 text-purple-700">
-            {selectedWeek === 'all' ? 'Total Histórico' : `Semana ${selectedWeek}`}
+            {weekLabel}
           </span>
         </div>
         <div className="mt-3 flex items-baseline gap-2">

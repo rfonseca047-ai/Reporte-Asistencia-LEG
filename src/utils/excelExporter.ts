@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { VehicleRecord, DriverName } from '../types/vehicle';
-import { formatDecimalHours, SPANISH_DAYS, getWeekNumber, formatToExcelDateTime } from './dateUtils';
+import { formatDecimalHours, SPANISH_DAYS, getWeekNumber, formatToExcelDateTime, getWeekSunday, getRecordYear } from './dateUtils';
 
 /**
  * Downloads an actual .xlsx file with proper headers and data types
@@ -126,33 +126,33 @@ export function generateWeeklyFill(
   driver: DriverName,
   year: number = 2026
 ): VehicleRecord[] {
-  const simpleDate = new Date(year, 0, 1 + (weekNumber - 1) * 7);
-  const dow = simpleDate.getDay();
-  const ISOweekStart = simpleDate;
-  if (dow <= 4) {
-    ISOweekStart.setDate(simpleDate.getDate() - simpleDate.getDay() + 1);
-  } else {
-    ISOweekStart.setDate(simpleDate.getDate() + 8 - simpleDate.getDay());
-  }
-
+  const sundayStart = getWeekSunday(weekNumber, year);
   const generated: VehicleRecord[] = [];
 
   for (let i = 0; i < 7; i++) {
-    const curDate = new Date(ISOweekStart);
-    curDate.setDate(ISOweekStart.getDate() + i);
+    const curDate = new Date(sundayStart.getFullYear(), sundayStart.getMonth(), sundayStart.getDate() + i);
     const dayName = SPANISH_DAYS[curDate.getDay()];
+    const datePrefix = `${curDate.getDate()}/${curDate.getMonth() + 1}/${curDate.getFullYear()}`;
 
-    const dayRecords = existingRecords.filter(
-      (r) => r.semana === weekNumber && r.nombre === driver && r.dia.toLowerCase() === dayName.toLowerCase()
-    );
+    // Check if employee already has records on this specific calendar day
+    const dayRecords = existingRecords.filter((r) => {
+      const rYear = r.año || getRecordYear(r.fechaIngreso);
+      return (
+        r.semana === weekNumber &&
+        rYear === year &&
+        r.nombre === driver &&
+        (r.fechaIngreso.startsWith(datePrefix) || r.dia.toLowerCase() === dayName.toLowerCase())
+      );
+    });
 
     if (dayRecords.length > 0) {
       generated.push(...dayRecords);
     } else {
       const emptyDateStr = `${curDate.getDate()}/${curDate.getMonth() + 1}/${curDate.getFullYear()} 00:00`;
       generated.push({
-        id: `empty-${weekNumber}-${driver}-${dayName}-${Math.random().toString(36).substring(2, 6)}`,
+        id: `empty-${year}-w${weekNumber}-${driver.replace(/\s+/g, '')}-${dayName}-${Math.random().toString(36).substring(2, 6)}`,
         semana: weekNumber,
+        año: year,
         dia: dayName,
         predio: 'Predio 3',
         fechaIngreso: emptyDateStr,

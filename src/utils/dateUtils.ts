@@ -10,6 +10,21 @@ export const SPANISH_DAYS = [
   'sábado',
 ];
 
+export const SPANISH_MONTHS = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+];
+
 /**
  * Calculates ISO week number from a Date object
  */
@@ -20,6 +35,109 @@ export function getWeekNumber(d: Date): number {
   date.setUTCDate(date.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
   return Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+/**
+ * Extracts year from a date string (D/M/YYYY HH:MM or YYYY-MM-DD)
+ */
+export function getRecordYear(fechaStr: string, defaultYear: number = 2026): number {
+  if (!fechaStr) return defaultYear;
+  try {
+    const trimmed = fechaStr.trim();
+    if (trimmed.includes('/')) {
+      const datePart = trimmed.split(' ')[0];
+      const parts = datePart.split('/');
+      if (parts.length === 3) {
+        const y = Number(parts[2]);
+        if (!isNaN(y) && y >= 2000 && y <= 2100) return y;
+      }
+    } else if (trimmed.includes('-')) {
+      const parts = trimmed.split('T')[0].split(' ')[0].split('-');
+      if (parts.length === 3) {
+        const y = Number(parts[0]);
+        if (!isNaN(y) && y >= 2000 && y <= 2100) return y;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return defaultYear;
+}
+
+/**
+ * Calculates the week number and year based on company work week (Sunday to Saturday)
+ * The midweek reference day is Wednesday (Sunday + 3 days).
+ */
+export function getWeekAndYear(d: Date): { week: number; year: number } {
+  // Day 0 is Sunday, 1 is Monday ... 6 is Saturday
+  const day = d.getDay();
+  // Find Wednesday of this Sunday-to-Saturday block:
+  const wednesday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + (3 - day));
+  const week = getWeekNumber(wednesday);
+  const year = wednesday.getFullYear();
+  return { week, year };
+}
+
+/**
+ * Calculates the exact Sunday start date of a given week and year
+ */
+export function getWeekSunday(week: number, year: number): Date {
+  const jan4 = new Date(year, 0, 4);
+  const jan4Day = jan4.getDay() || 7; // 1 (Mon) to 7 (Sun)
+  // Thursday of week 1
+  const thu1 = new Date(year, 0, 4 + (4 - jan4Day));
+  // Wednesday of week 1
+  const wed1 = new Date(thu1.getFullYear(), thu1.getMonth(), thu1.getDate() - 1);
+  // Wednesday of target week
+  const targetWed = new Date(wed1.getFullYear(), wed1.getMonth(), wed1.getDate() + (week - 1) * 7);
+  // Sunday of target week (3 days prior to Wednesday)
+  return new Date(targetWed.getFullYear(), targetWed.getMonth(), targetWed.getDate() - 3);
+}
+
+/**
+ * Returns the human-readable date range for a given week and year
+ * e.g. "25 Oct - 31 Oct 2026" or "03 Ene - 09 Ene 2027"
+ */
+export function getWeekDateRange(week: number, year: number): { start: Date; end: Date; label: string } {
+  const start = getWeekSunday(week, year);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+
+  const startDay = String(start.getDate()).padStart(2, '0');
+  const startMonth = SPANISH_MONTHS[start.getMonth()];
+  const endDay = String(end.getDate()).padStart(2, '0');
+  const endMonth = SPANISH_MONTHS[end.getMonth()];
+  const endYear = end.getFullYear();
+
+  let label = `${startDay} ${startMonth} - ${endDay} ${endMonth} ${endYear}`;
+  if (start.getFullYear() !== endYear) {
+    label = `${startDay} ${startMonth} ${start.getFullYear()} - ${endDay} ${endMonth} ${endYear}`;
+  }
+
+  return { start, end, label };
+}
+
+/**
+ * Standard key for a week: e.g. "2027-W01", "2026-W44"
+ */
+export function getRecordWeekKey(record: { semana: number; fechaIngreso: string; año?: number }): string {
+  const year = record.año || getRecordYear(record.fechaIngreso);
+  return `${year}-W${String(record.semana).padStart(2, '0')}`;
+}
+
+/**
+ * Parses a week key like "2027-W01" or "44" into { year, week }
+ */
+export function parseWeekKey(key: string): { year: number; week: number } | null {
+  if (!key || key === 'all') return null;
+  if (key.includes('-W')) {
+    const [yStr, wStr] = key.split('-W');
+    return { year: parseInt(yStr, 10), week: parseInt(wStr, 10) };
+  }
+  const num = parseInt(key, 10);
+  if (!isNaN(num)) {
+    return { year: 2026, week: num };
+  }
+  return null;
 }
 
 /**
@@ -125,9 +243,11 @@ export function pairDetectionsIntoRecords(detections: RawDetection[]): VehicleRe
         if (pendingIngreso) {
           const d = new Date(`${pendingIngreso.date}T${pendingIngreso.time}:00`);
           const predio = pendingIngreso.predio || 'Predio 3';
+          const { week, year } = getWeekAndYear(d);
           records.push({
             id: `rec-${pendingIngreso.id || Math.random().toString(36).substring(2, 9)}`,
-            semana: getWeekNumber(d),
+            semana: week,
+            año: year,
             dia: getSpanishDay(d),
             predio,
             fechaIngreso: formatToExcelDateTime(d),
@@ -145,12 +265,13 @@ export function pairDetectionsIntoRecords(detections: RawDetection[]): VehicleRe
           const inDate = new Date(`${pendingIngreso.date}T${pendingIngreso.time}:00`);
           const outDate = new Date(`${ev.date}T${ev.time}:00`);
           const hours = calculateHoursDifference(inDate, outDate);
-          const week = getWeekNumber(inDate);
+          const { week, year } = getWeekAndYear(inDate);
           const predio = ev.predio || pendingIngreso.predio || 'Predio 3';
 
           records.push({
             id: `rec-${Math.random().toString(36).substring(2, 9)}`,
             semana: week,
+            año: year,
             dia: getSpanishDay(inDate),
             predio,
             fechaIngreso: formatToExcelDateTime(inDate),
@@ -165,9 +286,11 @@ export function pairDetectionsIntoRecords(detections: RawDetection[]): VehicleRe
           // Orphan SALIDA without INGRESO
           const d = new Date(`${ev.date}T${ev.time}:00`);
           const predio = ev.predio || 'Predio 3';
+          const { week, year } = getWeekAndYear(d);
           records.push({
             id: `rec-${ev.id || Math.random().toString(36).substring(2, 9)}`,
-            semana: getWeekNumber(d),
+            semana: week,
+            año: year,
             dia: getSpanishDay(d),
             predio,
             fechaIngreso: `${ev.date.split('-').reverse().join('/')} --:--`,
@@ -185,9 +308,11 @@ export function pairDetectionsIntoRecords(detections: RawDetection[]): VehicleRe
     if (pendingIngreso) {
       const d = new Date(`${pendingIngreso.date}T${pendingIngreso.time}:00`);
       const predio = pendingIngreso.predio || 'Predio 3';
+      const { week, year } = getWeekAndYear(d);
       records.push({
         id: `rec-${pendingIngreso.id || Math.random().toString(36).substring(2, 9)}`,
-        semana: getWeekNumber(d),
+        semana: week,
+        año: year,
         dia: getSpanishDay(d),
         predio,
         fechaIngreso: formatToExcelDateTime(d),
@@ -200,7 +325,7 @@ export function pairDetectionsIntoRecords(detections: RawDetection[]): VehicleRe
     }
   }
 
-  // Sort by week descending, then employee, then chronological timestamp
+  // Sort by year and week descending, then employee, then chronological timestamp
   return sortAttendanceRecords(records);
 }
 
@@ -230,39 +355,47 @@ export function getRecordTimestamp(fechaStr: string): number {
 
 /**
  * Standard sorter for Attendance Records:
- * 1. Semanas ordenadas de mayor a menor (ej: 44, 43, 42 ... 23)
- * 2. Empleados agrupados (ENRIQUE GRANT primero, luego LUIS E. GRANT)
- * 3. Dentro de cada semana y empleado: estrictamente cronológico por fecha y hora
+ * 1. Año: de mayor a menor (2027 antes de 2026, para que registros futuros aparezcan al inicio)
+ * 2. Semanas ordenadas de mayor a menor dentro de cada año (ej: 52, 51 ... 44, 43, 42 ... 1)
+ * 3. Empleados agrupados (ENRIQUE GRANT primero, luego LUIS E. GRANT)
+ * 4. Dentro de cada semana y empleado: estrictamente cronológico por fecha y hora
  *    (Domingo -> Lunes -> Martes -> Miércoles -> Jueves -> Viernes -> Sábado)
- * 4. En el mismo día con varias entradas: por hora de ingreso ascendente (ej. 09:00 antes de 13:30)
+ * 5. En el mismo día con varias entradas: por hora de ingreso ascendente (ej. 09:00 antes de 13:30)
  */
 export function sortAttendanceRecords(records: VehicleRecord[]): VehicleRecord[] {
   return [...records].sort((a, b) => {
-    // 1. Semana: de mayor a menor (44, 43, 42...)
+    // 1. Año: de mayor a menor (2027 > 2026)
+    const yearA = a.año || getRecordYear(a.fechaIngreso);
+    const yearB = b.año || getRecordYear(b.fechaIngreso);
+    if (yearB !== yearA) {
+      return yearB - yearA;
+    }
+
+    // 2. Semana: de mayor a menor (52, 51... 44, 43, 42...)
     if (b.semana !== a.semana) {
       return b.semana - a.semana;
     }
 
-    // 2. Empleado: mantener agrupado
+    // 3. Empleado: mantener agrupado
     if (a.nombre !== b.nombre) {
       return a.nombre.localeCompare(b.nombre);
     }
 
-    // 3. Fecha y hora cronológica (más temprano antes de más tarde)
+    // 4. Fecha y hora cronológica (más temprano antes de más tarde)
     const timeA = getRecordTimestamp(a.fechaIngreso);
     const timeB = getRecordTimestamp(b.fechaIngreso);
     if (timeA !== timeB) {
       return timeA - timeB;
     }
 
-    // 4. Si empatan en hora de ingreso, ordenar por hora de salida
+    // 5. Si empatan en hora de ingreso, ordenar por hora de salida
     const outA = getRecordTimestamp(a.fechaSalida);
     const outB = getRecordTimestamp(b.fechaSalida);
     if (outA !== outB) {
       return outA - outB;
     }
 
-    // 5. Desempate por predio o id
+    // 6. Desempate por predio o id
     return (a.predio || '').localeCompare(b.predio || '');
   });
 }

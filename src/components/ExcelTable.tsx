@@ -1,6 +1,6 @@
 import React from 'react';
 import { VehicleRecord, DriverName } from '../types/vehicle';
-import { formatDecimalHours, sortAttendanceRecords } from '../utils/dateUtils';
+import { formatDecimalHours, sortAttendanceRecords, getRecordWeekKey, parseWeekKey, getRecordYear } from '../utils/dateUtils';
 import {
   Edit2,
   Trash2,
@@ -12,7 +12,18 @@ import {
   ArrowUpDown,
   UserX,
   PlusCircle,
+  Calendar,
 } from 'lucide-react';
+
+export interface WeekOption {
+  key: string;
+  week: number;
+  year: number;
+  label: string;
+  dateRange: string;
+  count: number;
+  isCurrent?: boolean;
+}
 
 interface ExcelTableProps {
   records: VehicleRecord[];
@@ -22,8 +33,8 @@ interface ExcelTableProps {
   onAddDayMovement?: (record: VehicleRecord) => void;
   onOpenAbsence?: () => void;
   onQuickResolve: (record: VehicleRecord) => void;
-  selectedWeek: number | 'all';
-  setSelectedWeek: (week: number | 'all') => void;
+  selectedWeek: string | number | 'all';
+  setSelectedWeek: (week: string | number | 'all') => void;
   selectedDriver: DriverName | 'all';
   setSelectedDriver: (driver: DriverName | 'all') => void;
   statusFilter: string;
@@ -31,7 +42,7 @@ interface ExcelTableProps {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   onFillWeeklyEmptyDays: () => void;
-  availableWeeks: number[];
+  availableWeeks: WeekOption[];
 }
 
 export const ExcelTable: React.FC<ExcelTableProps> = ({
@@ -55,11 +66,29 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
 }) => {
   const [selectedPredio, setSelectedPredio] = React.useState<string>('all');
 
+  // Separate available weeks by year for organized select optgroups
+  const weeks2027 = availableWeeks.filter((w) => w.year === 2027);
+  const weeks2026 = availableWeeks.filter((w) => w.year === 2026);
+  const weeksOther = availableWeeks.filter((w) => w.year !== 2026 && w.year !== 2027);
+
+  // Active week detail info
+  const activeWeekInfo = React.useMemo(() => {
+    if (selectedWeek === 'all') return null;
+    return availableWeeks.find((w) => w.key === selectedWeek) || null;
+  }, [availableWeeks, selectedWeek]);
+
   // Apply filtering and strictly sort chronologically
   const filtered = sortAttendanceRecords(
     records.filter((rec) => {
-      // Week filter
-      if (selectedWeek !== 'all' && rec.semana !== selectedWeek) return false;
+      // Week filter (year-aware)
+      if (selectedWeek !== 'all') {
+        if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
+          if (getRecordWeekKey(rec) !== selectedWeek) return false;
+        } else {
+          const num = typeof selectedWeek === 'number' ? selectedWeek : parseInt(String(selectedWeek), 10);
+          if (rec.semana !== num) return false;
+        }
+      }
 
       // Driver filter
       if (selectedDriver !== 'all' && rec.nombre !== selectedDriver) return false;
@@ -135,22 +164,45 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
             </button>
           </div>
 
-          {/* Week Selector - De mayor a menor empezando por semana 44 */}
+          {/* Week Selector - De mayor a menor empezando por 2027 y 2026 */}
           <div className="flex items-center gap-1.5 text-xs">
             <label className="font-semibold text-slate-700">Semana:</label>
             <select
               value={selectedWeek}
-              onChange={(e) =>
-                setSelectedWeek(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
-              }
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
+              onChange={(e) => setSelectedWeek(e.target.value)}
+              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs max-w-[280px]"
             >
-              <option value="all">Todas las semanas (44 a 23)</option>
-              {availableWeeks.map((wk) => (
-                <option key={wk} value={wk}>
-                  Semana {wk} {wk === 44 ? '⭐ (Semana Actual)' : ''}
-                </option>
-              ))}
+              <option value="all">Todas las semanas (2027 y 2026)</option>
+
+              {weeksOther.length > 0 && (
+                <optgroup label="Año Futuro">
+                  {weeksOther.map((wk) => (
+                    <option key={wk.key} value={wk.key}>
+                      Semana {wk.week} ({wk.year}) • {wk.dateRange} {wk.count > 0 ? `(${wk.count} reg)` : '(Sin reg)'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+
+              {weeks2027.length > 0 && (
+                <optgroup label="✨ Año 2027 (Registros Futuros)">
+                  {weeks2027.map((wk) => (
+                    <option key={wk.key} value={wk.key}>
+                      Semana {wk.week} ({wk.year}) • {wk.dateRange} {wk.count > 0 ? `(${wk.count} reg)` : '(Sin reg)'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+
+              {weeks2026.length > 0 && (
+                <optgroup label="📌 Año 2026 (Actual e Histórico)">
+                  {weeks2026.map((wk) => (
+                    <option key={wk.key} value={wk.key}>
+                      Semana {wk.week} ({wk.year}) {wk.isCurrent ? '⭐ (Semana Actual)' : ''} • {wk.dateRange} {wk.count > 0 ? `(${wk.count} reg)` : '(Sin reg)'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
@@ -261,9 +313,49 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
             {filtered.length === 0 ? (
               <tr>
                 <td colSpan={9} className="py-12 text-center text-slate-400 bg-white">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <AlertCircle className="w-8 h-8 text-slate-300" />
-                    <p className="font-medium text-slate-600">No se encontraron registros con los filtros seleccionados.</p>
+                  <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto">
+                    <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                      <Calendar className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <p className="font-bold text-slate-800 text-sm">
+                        {activeWeekInfo
+                          ? `Semana ${activeWeekInfo.week} (${activeWeekInfo.year}) lista para nuevos registros`
+                          : 'No se encontraron registros con los filtros seleccionados'}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {activeWeekInfo
+                          ? `Rango de fechas: ${activeWeekInfo.dateRange}. Puedes iniciar la semana con la plantilla o registrar una entrada directamente.`
+                          : 'Prueba ajustando los filtros de empleado, predio o búsqueda.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+                      <button
+                        onClick={onAddNewRecord}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Nuevo Registro</span>
+                      </button>
+                      <button
+                        onClick={onFillWeeklyEmptyDays}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 shadow-xs transition-colors"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Rellenar plantilla semanal (00)</span>
+                      </button>
+                      {onOpenAbsence && (
+                        <button
+                          onClick={onOpenAbsence}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 shadow-xs transition-colors"
+                        >
+                          <UserX className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Marcar Ausente</span>
+                        </button>
+                      )}
+                    </div>
+
                     <button
                       onClick={() => {
                         setSelectedWeek('all');
@@ -272,9 +364,9 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
                         setStatusFilter('all');
                         setSearchQuery('');
                       }}
-                      className="text-xs text-emerald-700 underline font-semibold mt-1"
+                      className="text-xs text-slate-500 hover:text-slate-800 underline mt-1"
                     >
-                      Restablecer todos los filtros
+                      Ver todas las semanas
                     </button>
                   </div>
                 </td>

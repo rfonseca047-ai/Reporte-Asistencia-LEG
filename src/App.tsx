@@ -3,13 +3,23 @@ import { VehicleRecord, DriverName } from './types/vehicle';
 import { INITIAL_VEHICLE_RECORDS } from './data/initialData';
 import { Navbar } from './components/Navbar';
 import { StatsCards } from './components/StatsCards';
-import { ExcelTable } from './components/ExcelTable';
+import { ExcelTable, WeekOption } from './components/ExcelTable';
 import { UploadModal } from './components/UploadModal';
 import { RecordModal } from './components/RecordModal';
 import { ReferenceViewer } from './components/ReferenceViewer';
 import { AbsenceModal } from './components/AbsenceModal';
 import { exportToXLSX, exportToCSV, copyForGoogleSheets, generateWeeklyFill } from './utils/excelExporter';
-import { getWeekNumber, getSpanishDay, sortAttendanceRecords } from './utils/dateUtils';
+import {
+  getWeekNumber,
+  getSpanishDay,
+  sortAttendanceRecords,
+  getWeekAndYear,
+  getWeekSunday,
+  getWeekDateRange,
+  getRecordWeekKey,
+  parseWeekKey,
+  getRecordYear,
+} from './utils/dateUtils';
 import {
   FileSpreadsheet,
   Upload,
@@ -52,8 +62,8 @@ export default function App() {
     return sortAttendanceRecords(INITIAL_VEHICLE_RECORDS);
   });
 
-  // Filters state - Por defecto inicia en la semana actual (44)
-  const [selectedWeek, setSelectedWeek] = useState<number | 'all'>(44);
+  // Filters state - Por defecto inicia en la semana actual 44 del 2026 ("2026-W44")
+  const [selectedWeek, setSelectedWeek] = useState<string | number | 'all'>('2026-W44');
   const [selectedDriver, setSelectedDriver] = useState<DriverName | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -133,13 +143,100 @@ export default function App() {
     }, 3500);
   };
 
-  // Distinct available weeks - De mayor a menor (44, 43, 42, ...)
-  const availableWeeks = useMemo(() => {
-    const weeksSet = new Set<number>();
+  // Active calendar date derived from selectedWeek (defaults to Sunday of the active week or 2026-10-29 for week 44)
+  const currentActiveDate = useMemo(() => {
+    if (selectedWeek !== 'all') {
+      if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
+        const parsed = parseWeekKey(selectedWeek);
+        if (parsed) {
+          if (parsed.year === 2026 && parsed.week === 44) {
+            return '2026-10-29';
+          }
+          const sunday = getWeekSunday(parsed.week, parsed.year);
+          const y = sunday.getFullYear();
+          const m = String(sunday.getMonth() + 1).padStart(2, '0');
+          const d = String(sunday.getDate()).padStart(2, '0');
+          return `${y}-${m}-${d}`;
+        }
+      }
+    }
+    return '2026-10-29';
+  }, [selectedWeek]);
+
+  // Distinct available weeks - Complete support for 2027 and remaining 2026 weeks
+  const availableWeeks: WeekOption[] = useMemo(() => {
+    const countMap = new Map<string, number>();
+    const customYears = new Set<number>([2026, 2027]);
+
     records.forEach((r) => {
-      if (r.semana) weeksSet.add(r.semana);
+      const key = getRecordWeekKey(r);
+      countMap.set(key, (countMap.get(key) || 0) + 1);
+      const yr = r.año || getRecordYear(r.fechaIngreso);
+      if (yr) customYears.add(yr);
     });
-    return Array.from(weeksSet).sort((a, b) => b - a);
+
+    const options: WeekOption[] = [];
+
+    // 1. Any future years beyond 2027 (e.g. 2028+)
+    Array.from(customYears)
+      .filter((y) => y > 2027)
+      .sort((a, b) => b - a)
+      .forEach((y) => {
+        for (let w = 52; w >= 1; w--) {
+          const key = `${y}-W${String(w).padStart(2, '0')}`;
+          if (countMap.has(key)) {
+            const range = getWeekDateRange(w, y);
+            options.push({
+              key,
+              week: w,
+              year: y,
+              label: `Semana ${w} (${y})`,
+              dateRange: range.label,
+              count: countMap.get(key) || 0,
+              isCurrent: false,
+            });
+          }
+        }
+      });
+
+    // 2. Future Year 2027 (All weeks from 52 down to 1 ready for future entry)
+    for (let w = 52; w >= 1; w--) {
+      const key = `2027-W${String(w).padStart(2, '0')}`;
+      const range = getWeekDateRange(w, 2027);
+      options.push({
+        key,
+        week: w,
+        year: 2027,
+        label: `Semana ${w} (2027)`,
+        dateRange: range.label,
+        count: countMap.get(key) || 0,
+        isCurrent: false,
+      });
+    }
+
+    // 3. Year 2026 (From week 52 down to week 23 / earliest in records)
+    let minWeek2026 = 23;
+    records.forEach((r) => {
+      const yr = r.año || getRecordYear(r.fechaIngreso);
+      if (yr === 2026 && r.semana < minWeek2026) minWeek2026 = r.semana;
+    });
+
+    for (let w = 52; w >= minWeek2026; w--) {
+      const key = `2026-W${String(w).padStart(2, '0')}`;
+      const range = getWeekDateRange(w, 2026);
+      const isCurrent = w === 44;
+      options.push({
+        key,
+        week: w,
+        year: 2026,
+        label: `Semana ${w} (2026)${isCurrent ? ' ⭐ (Semana Actual)' : ''}`,
+        dateRange: range.label,
+        count: countMap.get(key) || 0,
+        isCurrent,
+      });
+    }
+
+    return options;
   }, [records]);
 
   // Pending count
@@ -211,7 +308,8 @@ export default function App() {
 
   const handleSaveRecord = (savedRecord: VehicleRecord, keepOpenForNext?: boolean) => {
     // 1. Automatically switch to the week of the record so it is immediately visible!
-    setSelectedWeek(savedRecord.semana);
+    const weekKey = getRecordWeekKey(savedRecord);
+    setSelectedWeek(weekKey);
 
     // 2. Clear filters that could hide the new record
     if (selectedDriver !== 'all' && selectedDriver !== savedRecord.nombre) {
@@ -269,10 +367,11 @@ export default function App() {
       return next;
     });
 
+    const yearLabel = savedRecord.año ? ` (${savedRecord.año})` : '';
     if (keepOpenForNext) {
       showToast('Entrada guardada en la base de datos. Puedes registrar la siguiente línea.', 'success');
     } else {
-      showToast(`Registro guardado exitosamente (Semana ${savedRecord.semana} - ${savedRecord.nombre})`, 'success');
+      showToast(`Registro guardado exitosamente (Semana ${savedRecord.semana}${yearLabel} - ${savedRecord.nombre})`, 'success');
     }
   };
 
@@ -303,7 +402,7 @@ export default function App() {
   }) => {
     const [y, m, d] = dateStr.split('-').map(Number);
     const dateObj = new Date(y, m - 1, d, 0, 0, 0);
-    const week = getWeekNumber(dateObj);
+    const { week, year } = getWeekAndYear(dateObj);
     const dayName = getSpanishDay(dateObj);
     const dateTimeStr = `${d}/${m}/${y} 00:00`;
     const dateMatchPrefix = `${d}/${m}/${y}`;
@@ -326,12 +425,15 @@ export default function App() {
             fechaSalida: dateTimeStr,
             horas: 0,
             predio,
+            semana: week,
+            año: year,
             observaciones: observacion,
           };
         } else {
           const newRecord: VehicleRecord = {
             id: `rec-abs-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
             semana: week,
+            año: year,
             dia: dayName,
             predio,
             fechaIngreso: dateTimeStr,
@@ -359,9 +461,10 @@ export default function App() {
       return updated;
     });
 
-    setSelectedWeek(week);
+    const weekKey = `${year}-W${String(week).padStart(2, '0')}`;
+    setSelectedWeek(weekKey);
     const names = employees.length === 2 ? 'Enrique Grant y Luis E. Grant' : employees[0];
-    showToast(`Ausencia registrada para ${names} el ${d}/${m}/${y} (00:00 - 0,00 hrs)`, 'success');
+    showToast(`Ausencia registrada para ${names} el ${d}/${m}/${y} (Semana ${week} de ${year} - 00:00 - 0,00 hrs)`, 'success');
   };
 
   const handleExportXLSX = () => {
@@ -401,7 +504,7 @@ export default function App() {
   const handleResetToSample = () => {
     if (window.confirm('¿Deseas restaurar la base de datos con los registros ordenados desde la semana actual 44, 43, 42 a la 23?')) {
       setRecords(INITIAL_VEHICLE_RECORDS);
-      setSelectedWeek(44);
+      setSelectedWeek('2026-W44');
       setSelectedDriver('all');
       setStatusFilter('all');
       showToast('Datos restaurados (Semanas 44 a 23 de mayor a menor)', 'info');
@@ -409,20 +512,56 @@ export default function App() {
   };
 
   const handleFillWeeklyEmptyDays = () => {
-    const targetWeek = selectedWeek === 'all' ? 44 : selectedWeek;
-    const targetDriver = selectedDriver === 'all' ? 'ENRIQUE GRANT' : selectedDriver;
+    let targetWeek = 44;
+    let targetYear = 2026;
 
-    const filled = generateWeeklyFill(records, targetWeek, targetDriver);
+    if (selectedWeek !== 'all') {
+      if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
+        const parsed = parseWeekKey(selectedWeek);
+        if (parsed) {
+          targetWeek = parsed.week;
+          targetYear = parsed.year;
+        }
+      } else {
+        targetWeek = typeof selectedWeek === 'number' ? selectedWeek : parseInt(String(selectedWeek), 10);
+      }
+    }
+
+    const driversToFill: DriverName[] =
+      selectedDriver === 'all' ? ['ENRIQUE GRANT', 'LUIS E. GRANT'] : [selectedDriver];
+
+    let newRecordsToAdd: VehicleRecord[] = [];
+    driversToFill.forEach((driver) => {
+      const filled = generateWeeklyFill(records, targetWeek, driver, targetYear);
+      newRecordsToAdd.push(...filled);
+    });
 
     // Merge into records avoiding duplicates
     setRecords((prev) => {
-      const otherRecords = prev.filter(
-        (r) => !(r.semana === targetWeek && r.nombre === targetDriver)
-      );
-      return [...otherRecords, ...filled].sort((a, b) => a.semana - b.semana);
+      let next = prev.filter((r) => {
+        const rYear = r.año || getRecordYear(r.fechaIngreso);
+        return !(r.semana === targetWeek && rYear === targetYear && driversToFill.includes(r.nombre));
+      });
+
+      next = sortAttendanceRecords([...next, ...newRecordsToAdd]);
+
+      try {
+        localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(next));
+      } catch (e) {}
+
+      fetch('/api/records', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ records: next }),
+      }).catch((e) => console.error('Failed to sync to server:', e));
+
+      return next;
     });
 
-    showToast(`Plantilla completada para Semana ${targetWeek} (${targetDriver})`, 'success');
+    const weekKey = `${targetYear}-W${String(targetWeek).padStart(2, '0')}`;
+    setSelectedWeek(weekKey);
+    const driverText = selectedDriver === 'all' ? 'Enrique y Luis' : selectedDriver;
+    showToast(`Plantilla semanal completada para Semana ${targetWeek} (${targetYear}) - ${driverText}`, 'success');
   };
 
   const handleFilterPending = () => {
@@ -512,6 +651,7 @@ export default function App() {
         isOpen={isAbsenceOpen}
         onClose={() => setIsAbsenceOpen(false)}
         onMarkAbsence={handleMarkAbsence}
+        initialDate={currentActiveDate}
       />
 
       <RecordModal
@@ -520,6 +660,7 @@ export default function App() {
         onSave={handleSaveRecord}
         initialRecord={editingRecord}
         mode={recordModalMode}
+        defaultDate={currentActiveDate}
       />
 
       <ReferenceViewer

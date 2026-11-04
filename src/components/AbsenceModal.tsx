@@ -11,7 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import { VehicleRecord, DriverName } from '../types/vehicle';
-import { getWeekNumber, getSpanishDay } from '../utils/dateUtils';
+import { getWeekNumber, getSpanishDay, getWeekAndYear } from '../utils/dateUtils';
 
 interface AbsenceModalProps {
   isOpen: boolean;
@@ -39,8 +39,9 @@ export const AbsenceModal: React.FC<AbsenceModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Calculate day and week based on selectedDate
+  // Calculate day, week and year based on selectedDate
   let calculatedWeek = 44;
+  let calculatedYear = 2026;
   let calculatedDay = 'jueves';
   let formattedDateDisplay = '29/10/2026';
 
@@ -48,7 +49,9 @@ export const AbsenceModal: React.FC<AbsenceModalProps> = ({
     if (selectedDate) {
       const [y, m, d] = selectedDate.split('-').map(Number);
       const dateObj = new Date(y, m - 1, d, 0, 0, 0);
-      calculatedWeek = getWeekNumber(dateObj);
+      const weekYear = getWeekAndYear(dateObj);
+      calculatedWeek = weekYear.week;
+      calculatedYear = weekYear.year;
       calculatedDay = getSpanishDay(dateObj);
       formattedDateDisplay = `${d}/${m}/${y}`;
     }
@@ -125,7 +128,7 @@ export const AbsenceModal: React.FC<AbsenceModalProps> = ({
               <span className="capitalize font-bold text-slate-700">{calculatedDay}</span>
               <span>•</span>
               <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                Semana {calculatedWeek}
+                Semana {calculatedWeek} ({calculatedYear})
               </span>
               <span>•</span>
               <span>{formattedDateDisplay}</span>

@@ -17,6 +17,7 @@ import {
   formatDecimalHours,
   getWeekNumber,
   getSpanishDay,
+  getWeekAndYear,
 } from '../utils/dateUtils';
 
 interface RecordModalProps {
@@ -25,6 +26,7 @@ interface RecordModalProps {
   onSave: (record: VehicleRecord, keepOpenForNext?: boolean) => void;
   initialRecord: VehicleRecord | null;
   mode: 'add' | 'edit' | 'resolve';
+  defaultDate?: string;
 }
 
 function parseExcelDateTimeToParts(str: string): {
@@ -55,8 +57,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   onSave,
   initialRecord,
   mode,
+  defaultDate = '2026-10-29',
 }) => {
-  const [selectedDate, setSelectedDate] = useState<string>('2026-10-29');
+  const [selectedDate, setSelectedDate] = useState<string>(defaultDate);
   const [entryTime, setEntryTime] = useState<string>('09:00');
   const [exitTime, setExitTime] = useState<string>('12:00');
   const [predio, setPredio] = useState<string>('Predio 3');
@@ -82,7 +85,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setIsZeroHours(Boolean(isZero));
     } else {
       // Default for new record
-      setSelectedDate('2026-10-29');
+      setSelectedDate(defaultDate || '2026-10-29');
       setEntryTime('09:00');
       setExitTime('12:00');
       setPredio('Predio 3');
@@ -91,12 +94,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setObservaciones('');
       setIsZeroHours(false);
     }
-  }, [initialRecord, isOpen]);
+  }, [initialRecord, isOpen, defaultDate]);
 
   if (!isOpen) return null;
 
-  // Calculate day and week based on selectedDate
+  // Calculate day, week and year based on selectedDate
   let calculatedWeek = 44;
+  let calculatedYear = 2026;
   let calculatedDay = 'jueves';
   let formattedDateDisplay = '29/10/2026';
 
@@ -104,7 +108,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (selectedDate) {
       const [y, m, d] = selectedDate.split('-').map(Number);
       const dateObj = new Date(y, m - 1, d, 0, 0, 0);
-      calculatedWeek = getWeekNumber(dateObj);
+      const weekYear = getWeekAndYear(dateObj);
+      calculatedWeek = weekYear.week;
+      calculatedYear = weekYear.year;
       calculatedDay = getSpanishDay(dateObj);
       formattedDateDisplay = `${d}/${m}/${y}`;
     }
@@ -177,6 +183,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           ? `rec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`
           : initialRecord.id,
       semana: calculatedWeek,
+      año: calculatedYear,
       dia: calculatedDay,
       predio,
       fechaIngreso: inDateTimeStr,
@@ -330,7 +337,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 <span className="capitalize font-bold text-slate-800">{calculatedDay}</span>
                 <span>•</span>
                 <span className="font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                  Semana {calculatedWeek}
+                  Semana {calculatedWeek} ({calculatedYear})
                 </span>
               </div>
             </div>

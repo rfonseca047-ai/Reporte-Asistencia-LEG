@@ -5,7 +5,8 @@ export type PredioType = 'Predio 1' | 'Predio 2' | 'Predio 3' | string;
 
 export interface VehicleRecord {
   id: string;
-  semana: number; // e.g. 39, 40
+  semana: number; // e.g. 1 to 53
+  año?: number; // e.g. 2026, 2027
   dia: string; // 'lunes' | 'martes' | 'miércoles' | 'jueves' | 'viernes' | 'sábado' | 'domingo'
   predio?: PredioType; // "Predio 1" | "Predio 2" | "Predio 3"
   fechaIngreso: string; // Format: "D/M/YYYY HH:MM"
