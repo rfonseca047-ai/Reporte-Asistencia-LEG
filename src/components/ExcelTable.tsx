@@ -13,6 +13,7 @@ import {
   UserX,
   PlusCircle,
   Calendar,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 export interface WeekOption {
@@ -33,6 +34,7 @@ interface ExcelTableProps {
   onAddDayMovement?: (record: VehicleRecord) => void;
   onOpenAbsence?: () => void;
   onQuickResolve: (record: VehicleRecord) => void;
+  onExportXLSX?: () => void;
   selectedWeek: string | number | 'all';
   setSelectedWeek: (week: string | number | 'all') => void;
   selectedDriver: DriverName | 'all';
@@ -53,6 +55,7 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
   onAddDayMovement,
   onOpenAbsence,
   onQuickResolve,
+  onExportXLSX,
   selectedWeek,
   setSelectedWeek,
   selectedDriver,
@@ -260,6 +263,18 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
             >
               <UserX className="w-3.5 h-3.5 text-amber-700" />
               <span>Marcar Ausente (00)</span>
+            </button>
+          )}
+
+          {/* Exportar a Excel */}
+          {onExportXLSX && (
+            <button
+              onClick={onExportXLSX}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 shadow-xs transition-colors"
+              title="Descargar archivo Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="hidden sm:inline">Excel</span>
             </button>
           )}
 

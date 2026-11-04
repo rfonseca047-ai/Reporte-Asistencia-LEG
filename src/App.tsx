@@ -596,26 +596,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Navigation Header - EN EL ENCABEZADO SOLO EL TITULO */}
-      <Navbar
-        onOpenUpload={() => setIsUploadOpen(true)}
-        onOpenAbsence={() => setIsAbsenceOpen(true)}
-        onExportXLSX={handleExportXLSX}
-        onCopyShareLink={handleCopyShareLink}
-        onCopyGoogleSheets={handleCopyGoogleSheets}
-        copied={copied}
-        linkCopied={linkCopied}
-      />
+      {/* Navigation Header - EN EL ENCABEZADO SOLO EL TITULO Y SUBIR FOTOS */}
+      <Navbar onOpenUpload={() => setIsUploadOpen(true)} />
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Key Metrics Cards */}
+        {/* Key Metrics Cards (Solo Enrique y Luis, sin Total General ni Por Verificar) */}
         <StatsCards
           records={records}
           selectedWeek={selectedWeek}
           selectedDriver={selectedDriver}
-          onFilterPending={handleFilterPending}
-          statusFilter={statusFilter}
         />
 
         {/* Spreadsheet Table View */}
@@ -627,6 +617,7 @@ export default function App() {
           onAddDayMovement={handleAddDayMovement}
           onOpenAbsence={() => setIsAbsenceOpen(true)}
           onQuickResolve={handleQuickResolve}
+          onExportXLSX={handleExportXLSX}
           selectedWeek={selectedWeek}
           setSelectedWeek={setSelectedWeek}
           selectedDriver={selectedDriver}
