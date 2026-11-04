@@ -25,6 +25,21 @@ export const SPANISH_MONTHS = [
   'Dic',
 ];
 
+export const SPANISH_MONTHS_FULL = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
 /**
  * Calculates ISO week number from a Date object
  */
@@ -114,6 +129,33 @@ export function getWeekDateRange(week: number, year: number): { start: Date; end
   }
 
   return { start, end, label };
+}
+
+/**
+ * Returns a natural Spanish phrase for a week's date range, e.g.:
+ * "Semana del 25 al 31 de octubre de 2026"
+ * "Semana del 27 de septiembre al 03 de octubre de 2026"
+ */
+export function getWeekDatePhrase(week: number, year: number): string {
+  const start = getWeekSunday(week, year);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+
+  const startDay = start.getDate();
+  const endDay = end.getDate();
+  const startMonthName = SPANISH_MONTHS_FULL[start.getMonth()];
+  const endMonthName = SPANISH_MONTHS_FULL[end.getMonth()];
+  const startYear = start.getFullYear();
+  const endYear = end.getFullYear();
+
+  if (startYear !== endYear) {
+    return `Semana del ${startDay} de ${startMonthName} de ${startYear} al ${endDay} de ${endMonthName} de ${endYear}`;
+  }
+
+  if (startMonthName !== endMonthName) {
+    return `Semana del ${startDay} de ${startMonthName} al ${endDay} de ${endMonthName} de ${endYear}`;
+  }
+
+  return `Semana del ${startDay} al ${endDay} de ${endMonthName} de ${endYear}`;
 }
 
 /**
