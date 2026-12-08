@@ -1,16 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { VehicleRecord, DriverName } from './types/vehicle';
 import { INITIAL_VEHICLE_RECORDS } from './data/initialData';
 import { Navbar } from './components/Navbar';
 import { StatsCards } from './components/StatsCards';
 import { ExcelTable, WeekOption } from './components/ExcelTable';
-import { UploadModal } from './components/UploadModal';
 import { RecordModal } from './components/RecordModal';
 import { ReferenceViewer } from './components/ReferenceViewer';
 import { AbsenceModal } from './components/AbsenceModal';
-import { exportToXLSX, exportToCSV, copyForGoogleSheets, generateWeeklyFill } from './utils/excelExporter';
+import { CorzoPanel } from './components/CorzoPanel';
+import { OficialView } from './components/OficialView';
+import { AdminPortalView } from './components/AdminPortalView';
+import { exportToXLSX, generateWeeklyFill } from './utils/excelExporter';
 import {
-  getWeekNumber,
   getSpanishDay,
   sortAttendanceRecords,
   getWeekAndYear,
@@ -21,45 +22,150 @@ import {
   getRecordYear,
 } from './utils/dateUtils';
 import {
-  FileSpreadsheet,
-  Upload,
-  Calendar,
-  AlertCircle,
   CheckCircle2,
-  Download,
   Info,
-  Car,
-  ShieldCheck,
-  RefreshCw,
 } from 'lucide-react';
 
+const MGMT_STORAGE_KEY = 'control_asistencia_grants_records_v4';
+const SENSITIVE_CACHE_KEYS = [
+  MGMT_STORAGE_KEY,
+  'control_asistencia_grants_records_v3',
+  'control_asistencia_grants_records_v2',
+  'control_asistencia_grants_records',
+  'control_vehicular_records',
+  'control_asistencia_corzo_records_v1',
+];
+
+function clearSensitiveLocalCaches() {
+  try {
+    SENSITIVE_CACHE_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function filterManagementRecords(list: VehicleRecord[]): VehicleRecord[] {
+  return sortAttendanceRecords(
+    list.filter((r) => r && (r.nombre === 'ENRIQUE GRANT' || r.nombre === 'LUIS E. GRANT'))
+  );
+}
+
+function normalizePathname(p: string): string {
+  const cleaned = p.replace(/\/+$/, '');
+  return cleaned || '/';
+}
+
+function parseLocationRoute(): { pathname: string; search: string } {
+  return {
+    pathname: normalizePathname(window.location.pathname),
+    search: window.location.search || '',
+  };
+}
+
 export default function App() {
+  const [route, setRoute] = useState<{ pathname: string; search: string }>(() => parseLocationRoute());
+  // Keep admin session token strictly in React memory (never localStorage/sessionStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(parseLocationRoute());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateTo = useCallback((url: string) => {
+    window.history.pushState({}, '', url);
+    setRoute(parseLocationRoute());
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    setAdminToken(null);
+    clearSensitiveLocalCaches();
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    const token = adminToken;
+    setAdminToken(null);
+    clearSensitiveLocalCaches();
+    if (token) {
+      fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    navigateTo('/');
+  }, [adminToken, navigateTo]);
+
+  // Security Booth View (/oficial) is accessible directly for officers by Predio without admin password
+  if (route.pathname === '/oficial') {
+    return <OficialView urlSearch={route.search} onNavigate={navigateTo} />;
+  }
+
+  // Detail panels (/ and /corzo) require Administrator authentication
+  if (!adminToken) {
+    return (
+      <AdminPortalView
+        targetPath={route.pathname === '/corzo' ? '/corzo' : '/'}
+        onAuthenticated={(token) => setAdminToken(token)}
+        onNavigate={navigateTo}
+      />
+    );
+  }
+
+  if (route.pathname === '/corzo') {
+    return (
+      <CorzoPanel
+        adminToken={adminToken}
+        onNavigate={navigateTo}
+        onLogout={handleLogout}
+        onUnauthorized={handleUnauthorized}
+      />
+    );
+  }
+
+  return (
+    <ManagementApp
+      adminToken={adminToken}
+      onNavigate={navigateTo}
+      onLogout={handleLogout}
+      onUnauthorized={handleUnauthorized}
+    />
+  );
+}
+
+interface ManagementAppProps {
+  adminToken: string;
+  onNavigate: (url: string) => void;
+  onLogout: () => void;
+  onUnauthorized: () => void;
+}
+
+function ManagementApp({
+  adminToken,
+  onNavigate,
+  onLogout,
+  onUnauthorized,
+}: ManagementAppProps) {
   // Ensure the browser tab title is ALWAYS "CONTROL DE ASISTENCIA GRANT´S"
   useEffect(() => {
     document.title = 'CONTROL DE ASISTENCIA GRANT´S';
   }, []);
 
-  // Load saved records from localStorage as immediate cache, checking all keys to preserve user data
   const [records, setRecords] = useState<VehicleRecord[]>(() => {
     try {
-      const keys = [
-        'control_asistencia_grants_records_v4',
-        'control_asistencia_grants_records_v3',
-        'control_asistencia_grants_records_v2',
-        'control_asistencia_grants_records',
-        'control_vehicular_records',
-      ];
-      for (const k of keys) {
-        const saved = localStorage.getItem(k);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return sortAttendanceRecords(parsed);
+      const saved = localStorage.getItem(MGMT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return filterManagementRecords(parsed);
         }
       }
     } catch (e) {
       console.error('Error reading localStorage', e);
     }
-    return sortAttendanceRecords(INITIAL_VEHICLE_RECORDS);
+    return [];
   });
 
   // Filters state - Por defecto inicia en la semana actual 44 del 2026 ("2026-W44")
@@ -69,7 +175,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Modals state
-  const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [isAbsenceOpen, setIsAbsenceOpen] = useState(false);
   const [isReferenceOpen, setIsReferenceOpen] = useState(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
@@ -77,61 +182,97 @@ export default function App() {
   const [editingRecord, setEditingRecord] = useState<VehicleRecord | null>(null);
 
   // User feedback states
-  const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  // On mount: Fetch latest persistent records from backend database
-  useEffect(() => {
-    let isMounted = true;
-    fetch('/api/records')
-      .then((res) => res.json())
-      .then((data) => {
-        if (!isMounted) return;
-        if (data.success && Array.isArray(data.records) && data.records.length > 0) {
-          setRecords((currentLocal) => {
-            // Never overwrite if user has more/newer records locally
-            if (currentLocal && currentLocal.length > data.records.length) {
-              const sortedLocal = sortAttendanceRecords(currentLocal);
-              fetch('/api/records', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ records: sortedLocal }),
-              }).catch(() => {});
-              return sortedLocal;
-            }
-            return sortAttendanceRecords(data.records);
-          });
-          try {
-            localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(data.records));
-          } catch (e) {}
-        }
-      })
-      .catch((err) => {
-        console.warn('Backend database not reachable yet, using local cache:', err);
-      });
+  const lastMutationAtRef = useRef<number>(0);
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Sync records to BOTH localStorage AND persistent server database
-  useEffect(() => {
-    try {
-      localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(records));
-    } catch (e) {
-      console.error('Error writing to localStorage', e);
-    }
-
-    // Persist to server backend
-    if (records.length > 0) {
+  const syncRecordsToServer = useCallback(
+    (nextRecords: VehicleRecord[]) => {
+      const clean = filterManagementRecords(nextRecords);
+      lastMutationAtRef.current = Date.now();
+      try {
+        localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(clean));
+      } catch (e) {
+        console.error('Error writing to localStorage', e);
+      }
       fetch('/api/records', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records }),
-      }).catch((err) => {
-        console.error('Failed to sync records to server database:', err);
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ records: clean }),
+      })
+        .then((res) => {
+          if (res.status === 401) {
+            onUnauthorized();
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to sync records to server database:', err);
+        });
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const fetchManagementFromServer = useCallback(async () => {
+    try {
+      const res = await fetch('/api/records', {
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+        },
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && Array.isArray(data.records)) {
+        if (data.records.length > 0) {
+          if (Date.now() - lastMutationAtRef.current < 2500) {
+            return;
+          }
+          const clean = filterManagementRecords(data.records);
+          setRecords(clean);
+          try {
+            localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(clean));
+          } catch {
+            // ignore
+          }
+        } else {
+          // Server DB empty: seed with initial records once
+          const seedRecords = filterManagementRecords(INITIAL_VEHICLE_RECORDS);
+          setRecords(seedRecords);
+          if (seedRecords.length > 0) {
+            syncRecordsToServer(seedRecords);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Backend database not reachable yet, using local cache:', err);
+    }
+  }, [adminToken, onUnauthorized, syncRecordsToServer]);
+
+  // Fetch latest persistent records on mount, focus, and every 8s (live booth updates)
+  useEffect(() => {
+    fetchManagementFromServer();
+    const interval = setInterval(fetchManagementFromServer, 8000);
+    const onFocus = () => fetchManagementFromServer();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [fetchManagementFromServer]);
+
+  // Keep localStorage cache synchronized with state without overwriting server on mount
+  useEffect(() => {
+    if (records.length === 0) return;
+    try {
+      localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(records));
+    } catch (e) {
+      console.error('Error writing to localStorage', e);
     }
   }, [records]);
 
@@ -291,15 +432,8 @@ export default function App() {
   const handleDeleteRecord = (id: string) => {
     if (window.confirm('¿Estás seguro de eliminar este registro?')) {
       setRecords((prev) => {
-        const next = prev.filter((r) => r.id !== id);
-        try {
-          localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(next));
-        } catch (e) {}
-        fetch('/api/records', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ records: next }),
-        }).catch((e) => console.error(e));
+        const next = filterManagementRecords(prev.filter((r) => r.id !== id));
+        syncRecordsToServer(next);
         return next;
       });
       showToast('Registro eliminado de la base de datos', 'info');
@@ -307,6 +441,11 @@ export default function App() {
   };
 
   const handleSaveRecord = (savedRecord: VehicleRecord, keepOpenForNext?: boolean) => {
+    // Enforce management-only employees on /
+    if (savedRecord.nombre !== 'ENRIQUE GRANT' && savedRecord.nombre !== 'LUIS E. GRANT') {
+      return;
+    }
+
     // 1. Automatically switch to the week of the record so it is immediately visible!
     const weekKey = getRecordWeekKey(savedRecord);
     setSelectedWeek(weekKey);
@@ -349,21 +488,8 @@ export default function App() {
         next.push(savedRecord);
       }
 
-      // Strictly sort by week descending, employee, and chronological date/time
-      next = sortAttendanceRecords(next);
-
-      // Instant localStorage sync
-      try {
-        localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(next));
-      } catch (e) {}
-
-      // Instant server sync
-      fetch('/api/records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records: next }),
-      }).catch((e) => console.error('Failed to sync to server database:', e));
-
+      next = filterManagementRecords(next);
+      syncRecordsToServer(next);
       return next;
     });
 
@@ -372,20 +498,6 @@ export default function App() {
       showToast('Entrada guardada en la base de datos. Puedes registrar la siguiente línea.', 'success');
     } else {
       showToast(`Registro guardado exitosamente (Semana ${savedRecord.semana}${yearLabel} - ${savedRecord.nombre})`, 'success');
-    }
-  };
-
-  const handleAddRecordsFromOCR = (newRecords: VehicleRecord[], replaceAll: boolean) => {
-    if (replaceAll) {
-      const sorted = sortAttendanceRecords(newRecords);
-      setRecords(sorted);
-      showToast(`Excel actualizado con ${newRecords.length} registros extraídos por IA`, 'success');
-    } else {
-      setRecords((prev) => {
-        const merged = sortAttendanceRecords([...prev, ...newRecords]);
-        return merged;
-      });
-      showToast(`Se agregaron ${newRecords.length} nuevos registros al Excel`, 'success');
     }
   };
 
@@ -446,17 +558,8 @@ export default function App() {
         }
       });
 
-      updated = sortAttendanceRecords(updated);
-
-      try {
-        localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(updated));
-      } catch (e) {}
-
-      fetch('/api/records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records: updated }),
-      }).catch((e) => console.error(e));
+      updated = filterManagementRecords(updated);
+      syncRecordsToServer(updated);
 
       return updated;
     });
@@ -470,45 +573,6 @@ export default function App() {
   const handleExportXLSX = () => {
     exportToXLSX(records);
     showToast('Archivo Excel (.xlsx) descargado', 'success');
-  };
-
-  const handleExportCSV = () => {
-    exportToCSV(records);
-    showToast('Archivo CSV descargado', 'success');
-  };
-
-  const [linkCopied, setLinkCopied] = useState(false);
-  const handleCopyShareLink = async () => {
-    try {
-      const shareUrl = window.location.href;
-      await navigator.clipboard.writeText(shareUrl);
-      setLinkCopied(true);
-      showToast('Enlace de la aplicación copiado. ¡Listo para compartir por WhatsApp!', 'success');
-      setTimeout(() => setLinkCopied(false), 3000);
-    } catch {
-      showToast('No se pudo copiar el enlace', 'error');
-    }
-  };
-
-  const handleCopyGoogleSheets = async () => {
-    const ok = await copyForGoogleSheets(records);
-    if (ok) {
-      setCopied(true);
-      showToast('Copiado al portapapeles. Pega directamente en Google Sheets con Ctrl+V', 'success');
-      setTimeout(() => setCopied(false), 3000);
-    } else {
-      showToast('No se pudo copiar al portapapeles', 'error');
-    }
-  };
-
-  const handleResetToSample = () => {
-    if (window.confirm('¿Deseas restaurar la base de datos con los registros ordenados desde la semana actual 44, 43, 42 a la 23?')) {
-      setRecords(INITIAL_VEHICLE_RECORDS);
-      setSelectedWeek('2026-W44');
-      setSelectedDriver('all');
-      setStatusFilter('all');
-      showToast('Datos restaurados (Semanas 44 a 23 de mayor a menor)', 'info');
-    }
   };
 
   const handleFillWeeklyEmptyDays = () => {
@@ -530,7 +594,7 @@ export default function App() {
     const driversToFill: DriverName[] =
       selectedDriver === 'all' ? ['ENRIQUE GRANT', 'LUIS E. GRANT'] : [selectedDriver];
 
-    let newRecordsToAdd: VehicleRecord[] = [];
+    const newRecordsToAdd: VehicleRecord[] = [];
     driversToFill.forEach((driver) => {
       const filled = generateWeeklyFill(records, targetWeek, driver, targetYear);
       newRecordsToAdd.push(...filled);
@@ -543,17 +607,8 @@ export default function App() {
         return !(r.semana === targetWeek && rYear === targetYear && driversToFill.includes(r.nombre));
       });
 
-      next = sortAttendanceRecords([...next, ...newRecordsToAdd]);
-
-      try {
-        localStorage.setItem('control_asistencia_grants_records_v4', JSON.stringify(next));
-      } catch (e) {}
-
-      fetch('/api/records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records: next }),
-      }).catch((e) => console.error('Failed to sync to server:', e));
+      next = filterManagementRecords([...next, ...newRecordsToAdd]);
+      syncRecordsToServer(next);
 
       return next;
     });
@@ -562,14 +617,6 @@ export default function App() {
     setSelectedWeek(weekKey);
     const driverText = selectedDriver === 'all' ? 'Enrique y Luis' : selectedDriver;
     showToast(`Plantilla semanal completada para Semana ${targetWeek} (${targetYear}) - ${driverText}`, 'success');
-  };
-
-  const handleFilterPending = () => {
-    if (statusFilter === 'pendiente') {
-      setStatusFilter('all');
-    } else {
-      setStatusFilter('pendiente');
-    }
   };
 
   return (
@@ -596,8 +643,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Navigation Header - EN EL ENCABEZADO SOLO EL TITULO Y SUBIR FOTOS */}
-      <Navbar onOpenUpload={() => setIsUploadOpen(true)} />
+      {/* Navigation Header (Gerencia, Corzo, Predio 1/2/3, Salir) */}
+      <Navbar activeRoute="/" onNavigate={onNavigate} onLogout={onLogout} />
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -632,12 +679,6 @@ export default function App() {
       </main>
 
       {/* Modals */}
-      <UploadModal
-        isOpen={isUploadOpen}
-        onClose={() => setIsUploadOpen(false)}
-        onAddRecords={handleAddRecordsFromOCR}
-      />
-
       <AbsenceModal
         isOpen={isAbsenceOpen}
         onClose={() => setIsAbsenceOpen(false)}

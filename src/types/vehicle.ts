@@ -1,4 +1,5 @@
-export type EmployeeName = 'ENRIQUE GRANT' | 'LUIS E. GRANT' | 'OTRO';
+export type ManagementEmployeeName = 'ENRIQUE GRANT' | 'LUIS E. GRANT';
+export type EmployeeName = 'ENRIQUE GRANT' | 'LUIS E. GRANT' | 'CORZO' | 'OTRO';
 export type DriverName = EmployeeName; // Alias for backward compatibility
 export type MovementType = 'INGRESO' | 'SALIDA' | 'DESCONOCIDO';
 export type PredioType = 'Predio 1' | 'Predio 2' | 'Predio 3' | string;

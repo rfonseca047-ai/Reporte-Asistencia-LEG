@@ -3,13 +3,14 @@ import { VehicleRecord, DriverName } from '../types/vehicle';
 import { formatDecimalHours, SPANISH_DAYS, getWeekNumber, formatToExcelDateTime, getWeekSunday, getRecordYear } from './dateUtils';
 
 /**
- * Downloads an actual .xlsx file with proper headers and data types
+ * Downloads an actual .xlsx file with proper headers and data types (Management Report: Enrique & Luis only)
  */
 export function exportToXLSX(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Grants.xlsx') {
+  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
   const wb = XLSX.utils.book_new();
 
   // Prepare table rows
-  const excelData = records.map((rec) => ({
+  const excelData = safeRecords.map((rec) => ({
     SEMANA: rec.semana,
     DIA: rec.dia,
     PREDIO: rec.predio || 'Predio 3',
@@ -37,20 +38,20 @@ export function exportToXLSX(records: VehicleRecord[], fileName: string = 'Contr
   XLSX.utils.book_append_sheet(wb, ws, 'Reporte Semanal');
 
   // Also create a Summary Sheet (Resumen Empleados)
-  const enriqueHours = records
+  const enriqueHours = safeRecords
     .filter((r) => r.nombre === 'ENRIQUE GRANT')
     .reduce((acc, r) => acc + (r.horas || 0), 0);
-  const luisHours = records
+  const luisHours = safeRecords
     .filter((r) => r.nombre === 'LUIS E. GRANT')
     .reduce((acc, r) => acc + (r.horas || 0), 0);
-  const pendingCount = records.filter((r) => r.observaciones.includes('PENDIENTE')).length;
+  const pendingCount = safeRecords.filter((r) => r.observaciones.includes('PENDIENTE')).length;
 
   const summaryData = [
     { Concepto: 'Total Horas ENRIQUE GRANT (Empleado)', Valor: Math.round(enriqueHours * 100) / 100 },
     { Concepto: 'Total Horas LUIS E. GRANT (Empleado)', Valor: Math.round(luisHours * 100) / 100 },
     { Concepto: 'Total Horas Globales', Valor: Math.round((enriqueHours + luisHours) * 100) / 100 },
     { Concepto: 'Registros Pendientes de Verificación', Valor: pendingCount },
-    { Concepto: 'Total Registros en el Archivo', Valor: records.length },
+    { Concepto: 'Total Registros en el Archivo', Valor: safeRecords.length },
   ];
 
   const wsSummary = XLSX.utils.json_to_sheet(summaryData);
@@ -61,11 +62,55 @@ export function exportToXLSX(records: VehicleRecord[], fileName: string = 'Contr
 }
 
 /**
+ * Downloads an independent .xlsx file exclusively for CORZO
+ */
+export function exportCorzoToXLSX(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Corzo.xlsx') {
+  const corzoRecords = records.filter((r) => r.nombre === 'CORZO');
+  const wb = XLSX.utils.book_new();
+
+  const excelData = corzoRecords.map((rec) => ({
+    SEMANA: rec.semana,
+    DIA: rec.dia,
+    PREDIO: rec.predio || 'Predio 3',
+    INGRESO: rec.fechaIngreso,
+    SALIDA: rec.fechaSalida,
+    NOMBRE: rec.nombre,
+    HORAS: rec.horas,
+    OBSERVACIONES: rec.observaciones || '',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(excelData);
+  ws['!cols'] = [
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 32 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Reporte Corzo');
+
+  const totalHours = corzoRecords.reduce((acc, r) => acc + (r.horas || 0), 0);
+  const summaryData = [
+    { Concepto: 'Total Horas CORZO', Valor: Math.round(totalHours * 100) / 100 },
+    { Concepto: 'Total Registros en el Archivo', Valor: corzoRecords.length },
+  ];
+  const wsSummary = XLSX.utils.json_to_sheet(summaryData);
+  wsSummary['!cols'] = [{ wch: 40 }, { wch: 15 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Resumen Corzo');
+
+  XLSX.writeFile(wb, fileName);
+}
+
+/**
  * Downloads a UTF-8 with BOM CSV compatible with Latin American & Spanish Excel
  */
 export function exportToCSV(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Grants.csv') {
+  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
   const headers = ['SEMANA', 'DIA', 'PREDIO', 'INGRESO', 'SALIDA', 'NOMBRE', 'HORAS', 'OBSERVACIONES'];
-  const rows = records.map((rec) => [
+  const rows = safeRecords.map((rec) => [
     rec.semana,
     `"${rec.dia}"`,
     `"${rec.predio || 'Predio 3'}"`,
@@ -92,8 +137,9 @@ export function exportToCSV(records: VehicleRecord[], fileName: string = 'Contro
  * Copies table data in TSV format for instant pasting into Google Sheets or Excel
  */
 export async function copyForGoogleSheets(records: VehicleRecord[]): Promise<boolean> {
+  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
   const headers = ['SEMANA', 'DIA', 'PREDIO', 'INGRESO', 'SALIDA', 'NOMBRE', 'HORAS', 'OBSERVACIONES'];
-  const lines = records.map((rec) =>
+  const lines = safeRecords.map((rec) =>
     [
       rec.semana,
       rec.dia,

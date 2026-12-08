@@ -27,6 +27,7 @@ interface RecordModalProps {
   initialRecord: VehicleRecord | null;
   mode: 'add' | 'edit' | 'resolve';
   defaultDate?: string;
+  fixedEmployee?: DriverName;
 }
 
 function parseExcelDateTimeToParts(str: string): {
@@ -58,12 +59,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   initialRecord,
   mode,
   defaultDate = '2026-10-29',
+  fixedEmployee,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(defaultDate);
   const [entryTime, setEntryTime] = useState<string>('09:00');
   const [exitTime, setExitTime] = useState<string>('12:00');
   const [predio, setPredio] = useState<string>('Predio 3');
-  const [nombre, setNombre] = useState<DriverName>('ENRIQUE GRANT');
+  const [nombre, setNombre] = useState<DriverName>(fixedEmployee || 'ENRIQUE GRANT');
   const [horas, setHoras] = useState<number>(3.0);
   const [observaciones, setObservaciones] = useState<string>('');
   const [isZeroHours, setIsZeroHours] = useState<boolean>(false);
@@ -77,7 +79,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setEntryTime(inParts.timeStr);
       setExitTime(outParts.timeStr);
       setPredio(initialRecord.predio || 'Predio 3');
-      setNombre(initialRecord.nombre);
+      setNombre(fixedEmployee || initialRecord.nombre);
       setHoras(initialRecord.horas);
       setObservaciones(initialRecord.observaciones || '');
 
@@ -89,12 +91,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setEntryTime('09:00');
       setExitTime('12:00');
       setPredio('Predio 3');
-      setNombre('ENRIQUE GRANT');
+      setNombre(fixedEmployee || 'ENRIQUE GRANT');
       setHoras(3.0);
       setObservaciones('');
       setIsZeroHours(false);
     }
-  }, [initialRecord, isOpen, defaultDate]);
+  }, [initialRecord, isOpen, defaultDate, fixedEmployee]);
 
   if (!isOpen) return null;
 
@@ -264,39 +266,49 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               <User className="w-3.5 h-3.5 text-slate-500" />
               Empleado
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setNombre('ENRIQUE GRANT')}
-                className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
-                  nombre === 'ENRIQUE GRANT'
-                    ? 'border-sky-500 bg-sky-50/80 text-sky-900 ring-2 ring-sky-300 font-bold shadow-xs'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <span className="w-3 h-3 rounded-full bg-sky-500 shadow-xs shrink-0" />
+            {fixedEmployee ? (
+              <div className="p-2.5 rounded-xl border border-amber-400 bg-amber-50/70 text-amber-950 flex items-center gap-2.5 font-bold">
+                <span className="w-3 h-3 rounded-full bg-amber-500 shadow-xs shrink-0" />
                 <div>
-                  <div className="text-xs font-bold">ENRIQUE GRANT</div>
-                  <div className="text-[10px] text-slate-500">Empleado</div>
+                  <div className="text-xs font-bold">{fixedEmployee}</div>
+                  <div className="text-[10px] text-amber-800/80 font-normal">Panel independiente</div>
                 </div>
-              </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setNombre('ENRIQUE GRANT')}
+                  className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    nombre === 'ENRIQUE GRANT'
+                      ? 'border-sky-500 bg-sky-50/80 text-sky-900 ring-2 ring-sky-300 font-bold shadow-xs'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="w-3 h-3 rounded-full bg-sky-500 shadow-xs shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">ENRIQUE GRANT</div>
+                    <div className="text-[10px] text-slate-500">Empleado</div>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setNombre('LUIS E. GRANT')}
-                className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
-                  nombre === 'LUIS E. GRANT'
-                    ? 'border-purple-500 bg-purple-50/80 text-purple-900 ring-2 ring-purple-300 font-bold shadow-xs'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <span className="w-3 h-3 rounded-full bg-purple-600 shadow-xs shrink-0" />
-                <div>
-                  <div className="text-xs font-bold">LUIS E. GRANT</div>
-                  <div className="text-[10px] text-slate-500">Empleado</div>
-                </div>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setNombre('LUIS E. GRANT')}
+                  className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                    nombre === 'LUIS E. GRANT'
+                      ? 'border-purple-500 bg-purple-50/80 text-purple-900 ring-2 ring-purple-300 font-bold shadow-xs'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="w-3 h-3 rounded-full bg-purple-600 shadow-xs shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">LUIS E. GRANT</div>
+                    <div className="text-[10px] text-slate-500">Empleado</div>
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Predio Selector */}

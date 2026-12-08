@@ -442,3 +442,36 @@ export function sortAttendanceRecords(records: VehicleRecord[]): VehicleRecord[]
   });
 }
 
+/**
+ * Returns the week key for today's date (e.g. "2026-W50")
+ */
+export function getCurrentWeekKey(now: Date = new Date()): string {
+  const { week, year } = getWeekAndYear(now);
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
+/**
+ * Checks whether an attendance record represents an active open shift (INGRESO without SALIDA)
+ */
+export function isOpenAttendanceRecord(record: VehicleRecord): boolean {
+  if (!record.fechaIngreso || record.fechaIngreso.includes('--:--')) {
+    return false;
+  }
+  const hasExit = Boolean(
+    record.fechaSalida &&
+      record.fechaSalida.trim() !== '' &&
+      !record.fechaSalida.includes('--:--')
+  );
+  return !hasExit;
+}
+
+/**
+ * Extracts HH:MM from "D/M/YYYY HH:MM"
+ */
+export function extractTimeFromExcelDate(fechaStr: string): string {
+  if (!fechaStr) return '--:--';
+  const parts = fechaStr.trim().split(' ');
+  return parts[1] ? parts[1].substring(0, 5) : '--:--';
+}
+
+
