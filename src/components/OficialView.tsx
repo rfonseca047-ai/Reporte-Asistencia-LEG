@@ -179,10 +179,12 @@ export const OficialView: React.FC<OficialViewProps> = ({ urlSearch, onNavigate 
     } catch {
       // ignore
     }
+    const params = new URLSearchParams(urlSearch !== undefined ? urlSearch : window.location.search);
+    const nextUrl = params.get('vista')?.toLowerCase() === 'oficial' ? '/?vista=oficial' : '/oficial';
     if (onNavigate) {
-      onNavigate('/oficial');
+      onNavigate(nextUrl);
     } else if (window.location.search) {
-      window.history.replaceState({}, '', '/oficial');
+      window.history.replaceState({}, '', nextUrl);
     }
   };
 

@@ -62,6 +62,20 @@ function parseLocationRoute(): { pathname: string; search: string } {
   };
 }
 
+function resolveActiveView(pathname: string, search: string): '/' | '/corzo' | '/oficial' {
+  if (pathname === '/oficial') return '/oficial';
+  if (pathname === '/corzo') return '/corzo';
+  try {
+    const params = new URLSearchParams(search);
+    const vista = (params.get('vista') || '').trim().toLowerCase();
+    if (vista === 'oficial') return '/oficial';
+    if (vista === 'corzo') return '/corzo';
+  } catch {
+    // ignore
+  }
+  return '/';
+}
+
 export default function App() {
   const [route, setRoute] = useState<{ pathname: string; search: string }>(() => parseLocationRoute());
   // Keep admin session token strictly in React memory (never localStorage/sessionStorage)
@@ -98,23 +112,25 @@ export default function App() {
     navigateTo('/');
   }, [adminToken, navigateTo]);
 
-  // Security Booth View (/oficial) is accessible directly for officers by Predio without admin password
-  if (route.pathname === '/oficial') {
+  const activeView = resolveActiveView(route.pathname, route.search);
+
+  // Security Booth View (/oficial or /?vista=oficial) is accessible directly without admin password
+  if (activeView === '/oficial') {
     return <OficialView urlSearch={route.search} onNavigate={navigateTo} />;
   }
 
-  // Detail panels (/ and /corzo) require Administrator authentication
+  // Detail panels (/ and /corzo or /?vista=corzo) require Administrator authentication
   if (!adminToken) {
     return (
       <AdminPortalView
-        targetPath={route.pathname === '/corzo' ? '/corzo' : '/'}
+        targetPath={activeView === '/corzo' ? '/corzo' : '/'}
         onAuthenticated={(token) => setAdminToken(token)}
         onNavigate={navigateTo}
       />
     );
   }
 
-  if (route.pathname === '/corzo') {
+  if (activeView === '/corzo') {
     return (
       <CorzoPanel
         adminToken={adminToken}
