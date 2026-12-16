@@ -436,7 +436,11 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
                         isYellowHighlight ? 'bg-[#fef08a]' : ''
                       }`}
                     >
-                      {record.fechaIngreso}
+                      {record.fechaIngreso ? (
+                        record.fechaIngreso
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
                     </td>
 
                     {/* SALIDA */}
@@ -445,7 +449,11 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
                         isYellowHighlight ? 'bg-[#fef08a]' : ''
                       }`}
                     >
-                      {record.fechaSalida}
+                      {record.fechaSalida ? (
+                        record.fechaSalida
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
                     </td>
 
                     {/* NOMBRE (Color coded: Enrique light blue, Luis light purple) */}
@@ -485,6 +493,14 @@ export const ExcelTable: React.FC<ExcelTableProps> = ({
                       ) : isNoData ? (
                         <span className="text-slate-500 font-medium tracking-wide">
                           NO HAY DATOS
+                        </span>
+                      ) : record.tipoMovimiento === 'ENTRADA' || record.observaciones === 'ENTRADA' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          ENTRADA
+                        </span>
+                      ) : record.tipoMovimiento === 'SALIDA' || record.observaciones === 'SALIDA' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                          SALIDA
                         </span>
                       ) : (
                         <span className="text-slate-700">{record.observaciones}</span>

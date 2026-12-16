@@ -328,7 +328,7 @@ function ManagementApp({
     records.forEach((r) => {
       const key = getRecordWeekKey(r);
       countMap.set(key, (countMap.get(key) || 0) + 1);
-      const yr = r.año || getRecordYear(r.fechaIngreso);
+      const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
       if (yr) customYears.add(yr);
     });
 
@@ -374,7 +374,7 @@ function ManagementApp({
     // 3. Year 2026 (From week 52 down to week 23 / earliest in records)
     let minWeek2026 = 23;
     records.forEach((r) => {
-      const yr = r.año || getRecordYear(r.fechaIngreso);
+      const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
       if (yr === 2026 && r.semana < minWeek2026) minWeek2026 = r.semana;
     });
 
@@ -409,7 +409,7 @@ function ManagementApp({
   };
 
   const handleAddDayMovement = (baseRecord: VehicleRecord) => {
-    const dateOnly = baseRecord.fechaIngreso.split(' ')[0] || '29/10/2026';
+    const dateOnly = (baseRecord.fechaIngreso || baseRecord.fechaSalida || '').split(' ')[0] || '29/10/2026';
     const nextPredio =
       baseRecord.predio === 'Predio 1'
         ? 'Predio 2'
@@ -619,7 +619,7 @@ function ManagementApp({
     // Merge into records avoiding duplicates
     setRecords((prev) => {
       let next = prev.filter((r) => {
-        const rYear = r.año || getRecordYear(r.fechaIngreso);
+        const rYear = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
         return !(r.semana === targetWeek && rYear === targetYear && driversToFill.includes(r.nombre));
       });
 

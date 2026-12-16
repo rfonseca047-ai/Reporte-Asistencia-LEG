@@ -15,7 +15,6 @@ import {
   parseWeekKey,
   getRecordYear,
   getCurrentWeekKey,
-  isOpenAttendanceRecord,
 } from '../utils/dateUtils';
 import {
   FileSpreadsheet,
@@ -26,7 +25,6 @@ import {
   PlusCircle,
   CheckCircle2,
   Info,
-  Clock,
 } from 'lucide-react';
 
 const CORZO_CACHE_KEY = 'control_asistencia_corzo_records_v1';
@@ -181,7 +179,7 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
     records.forEach((r) => {
       const key = getRecordWeekKey(r);
       countMap.set(key, (countMap.get(key) || 0) + 1);
-      const yr = r.año || getRecordYear(r.fechaIngreso);
+      const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
       if (yr) customYears.add(yr);
     });
 
@@ -226,7 +224,7 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
     // Year 2026 (from week 52 down to 44 or earliest Corzo record)
     let minWeek2026 = Math.min(44, currentWeekObj.week);
     records.forEach((r) => {
-      const yr = r.año || getRecordYear(r.fechaIngreso);
+      const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
       if (yr === 2026 && r.semana < minWeek2026) minWeek2026 = r.semana;
     });
 
@@ -314,7 +312,7 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
   };
 
   const handleAddDayMovement = (baseRecord: VehicleRecord) => {
-    const dateOnly = baseRecord.fechaIngreso.split(' ')[0] || '';
+    const dateOnly = (baseRecord.fechaIngreso || baseRecord.fechaSalida || '').split(' ')[0] || '';
     const nextPredio =
       baseRecord.predio === 'Predio 1'
         ? 'Predio 2'
@@ -605,14 +603,16 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
                   </tr>
                 ) : (
                   filteredRecords.map((record) => {
-                    const isOpen = isOpenAttendanceRecord(record);
                     const predioVal = record.predio || 'Predio 3';
+                    const isDirectEntrada =
+                      record.tipoMovimiento === 'ENTRADA' || record.observaciones === 'ENTRADA';
+                    const isDirectSalida =
+                      record.tipoMovimiento === 'SALIDA' || record.observaciones === 'SALIDA';
+
                     return (
                       <tr
                         key={record.id}
-                        className={`transition-colors hover:bg-slate-100/80 ${
-                          isOpen ? 'bg-emerald-50/60' : 'bg-white'
-                        }`}
+                        className="transition-colors hover:bg-slate-100/80 bg-white"
                       >
                         <td className="py-2 px-3 border border-slate-300 text-center font-bold text-slate-800 bg-[#fce7f3]">
                           {record.semana}
@@ -634,16 +634,17 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
                           </span>
                         </td>
                         <td className="py-2 px-3 border border-slate-300 font-mono text-slate-800">
-                          {record.fechaIngreso}
+                          {record.fechaIngreso ? (
+                            record.fechaIngreso
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="py-2 px-3 border border-slate-300 font-mono text-slate-800">
-                          {isOpen ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                              <Clock className="w-3 h-3" />
-                              En predio ({record.fechaSalida || '--:--'})
-                            </span>
-                          ) : (
+                          {record.fechaSalida ? (
                             record.fechaSalida
+                          ) : (
+                            <span className="text-slate-400">—</span>
                           )}
                         </td>
                         <td className="py-2 px-3 border border-slate-300 font-semibold tracking-wide bg-amber-50 text-amber-950">
@@ -653,7 +654,17 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
                           {formatDecimalHours(record.horas)}
                         </td>
                         <td className="py-2 px-3 border border-slate-300 text-slate-700">
-                          {record.observaciones}
+                          {isDirectEntrada ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              ENTRADA
+                            </span>
+                          ) : isDirectSalida ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                              SALIDA
+                            </span>
+                          ) : (
+                            record.observaciones
+                          )}
                         </td>
                         <td className="py-2 px-2 border border-slate-300 text-center">
                           <div className="inline-flex items-center gap-1">

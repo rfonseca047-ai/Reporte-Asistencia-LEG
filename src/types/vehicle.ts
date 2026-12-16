@@ -14,7 +14,8 @@ export interface VehicleRecord {
   fechaSalida: string; // Format: "D/M/YYYY HH:MM"
   nombre: EmployeeName;
   horas: number; // Decimal hours, e.g. 2.82
-  observaciones: string; // "" | "NO HAY DATOS" | "PENDIENTE DE VERIFICACIÓN" | custom notes
+  observaciones: string; // "" | "NO HAY DATOS" | "PENDIENTE DE VERIFICACIÓN" | "ENTRADA" | "SALIDA" | custom notes
+  tipoMovimiento?: 'ENTRADA' | 'SALIDA';
   sourceImage?: string;
   isVerified?: boolean;
 }

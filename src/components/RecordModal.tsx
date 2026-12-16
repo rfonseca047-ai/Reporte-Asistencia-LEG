@@ -72,8 +72,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
 
   useEffect(() => {
     if (initialRecord) {
-      const inParts = parseExcelDateTimeToParts(initialRecord.fechaIngreso);
-      const outParts = parseExcelDateTimeToParts(initialRecord.fechaSalida);
+      const hasIn = Boolean(initialRecord.fechaIngreso && initialRecord.fechaIngreso.includes('/'));
+      const hasOut = Boolean(initialRecord.fechaSalida && initialRecord.fechaSalida.includes('/'));
+      const inParts = parseExcelDateTimeToParts(hasIn ? initialRecord.fechaIngreso : initialRecord.fechaSalida);
+      const outParts = parseExcelDateTimeToParts(hasOut ? initialRecord.fechaSalida : initialRecord.fechaIngreso);
 
       setSelectedDate(inParts.dateStr);
       setEntryTime(inParts.timeStr);

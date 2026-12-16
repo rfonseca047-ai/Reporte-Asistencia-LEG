@@ -32,14 +32,28 @@ if (!fs.existsSync(CORZO_FILE)) {
   fs.writeFileSync(CORZO_FILE, '[]', 'utf8');
 }
 
+const MANAGEMENT_EMPLOYEES = new Set(['ENRIQUE GRANT', 'LUIS E. GRANT']);
+const ALLOWED_BOOTH_EMPLOYEES = new Set(['ENRIQUE GRANT', 'LUIS E. GRANT', 'CORZO']);
+const ALLOWED_PREDIOS = new Set(['Predio 1', 'Predio 2', 'Predio 3']);
+const ALLOWED_MOVEMENTS = new Set(['ENTRADA', 'SALIDA']);
+const ALLOWED_SPANISH_DAYS = new Set([
+  'domingo',
+  'lunes',
+  'martes',
+  'miércoles',
+  'jueves',
+  'viernes',
+  'sábado',
+]);
+
 function getStoredRecords(): any[] {
   try {
     if (fs.existsSync(DATA_FILE)) {
       const content = fs.readFileSync(DATA_FILE, 'utf8');
       const parsed = JSON.parse(content);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Strict isolation: CORZO never mixes into management report
-        return parsed.filter((r) => r && r.nombre !== 'CORZO');
+        // Strict isolation: only ENRIQUE GRANT and LUIS E. GRANT in management report
+        return parsed.filter((r) => r && MANAGEMENT_EMPLOYEES.has(r.nombre));
       }
     }
   } catch (err) {
@@ -50,7 +64,7 @@ function getStoredRecords(): any[] {
 
 function saveStoredRecords(records: any[]): boolean {
   try {
-    const safeRecords = records.filter((r) => r && r.nombre !== 'CORZO');
+    const safeRecords = records.filter((r) => r && MANAGEMENT_EMPLOYEES.has(r.nombre));
     fs.writeFileSync(DATA_FILE, JSON.stringify(safeRecords, null, 2), 'utf8');
     return true;
   } catch (err) {
@@ -83,71 +97,6 @@ function saveCorzoRecords(records: any[]): boolean {
     console.error('Error writing CORZO_FILE:', err);
     return false;
   }
-}
-
-function parseExcelDateTimeServer(str: string): Date | null {
-  if (!str || !str.includes('/') || !str.includes(':') || str.includes('--:--')) return null;
-  try {
-    const [datePart, timePart] = str.trim().split(' ');
-    if (!datePart || !timePart) return null;
-    const [day, month, year] = datePart.split('/').map(Number);
-    const [hours, minutes] = timePart.split(':').map(Number);
-    if (isNaN(day) || isNaN(month) || isNaN(year) || isNaN(hours) || isNaN(minutes)) {
-      return null;
-    }
-    return new Date(year, month - 1, day, hours, minutes, 0);
-  } catch {
-    return null;
-  }
-}
-
-function calculateHoursServer(inStr: string, outStr: string): number {
-  const start = parseExcelDateTimeServer(inStr);
-  const end = parseExcelDateTimeServer(outStr);
-  if (!start || !end) return 0;
-  const diffMs = end.getTime() - start.getTime();
-  if (diffMs <= 0) return 0;
-  return Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100;
-}
-
-function isOpenRecordServer(rec: any): boolean {
-  if (!rec || !rec.fechaIngreso || String(rec.fechaIngreso).includes('--:--')) return false;
-  const salida = String(rec.fechaSalida || '').trim();
-  return !salida || salida.includes('--:--');
-}
-
-function getRecordTimestampServer(fechaStr: string): number {
-  if (!fechaStr) return 0;
-  const d = parseExcelDateTimeServer(fechaStr);
-  return d ? d.getTime() : 0;
-}
-
-function sanitizeOpenRecord(rec: any) {
-  if (!rec) return null;
-  return {
-    id: String(rec.id || ''),
-    predio: String(rec.predio || 'Predio 3'),
-    fechaIngreso: String(rec.fechaIngreso || ''),
-    nombre: String(rec.nombre || ''),
-  };
-}
-
-function getAllOficialOpenStatus() {
-  const mgmtRecords = getStoredRecords();
-  const corzoRecords = getCorzoRecords();
-
-  const findLatestOpen = (list: any[], name: string) => {
-    const opens = list.filter((r) => r.nombre === name && isOpenRecordServer(r));
-    if (opens.length === 0) return null;
-    opens.sort((a, b) => getRecordTimestampServer(b.fechaIngreso) - getRecordTimestampServer(a.fechaIngreso));
-    return sanitizeOpenRecord(opens[0]);
-  };
-
-  return {
-    'ENRIQUE GRANT': findLatestOpen(mgmtRecords, 'ENRIQUE GRANT'),
-    'LUIS E. GRANT': findLatestOpen(mgmtRecords, 'LUIS E. GRANT'),
-    'CORZO': findLatestOpen(corzoRecords, 'CORZO'),
-  };
 }
 
 // --- Server-Side Admin Authentication (scrypt + HMAC Bearer tokens) ---
@@ -391,7 +340,10 @@ app.post('/api/records', requireAdmin, (req: Request, res: Response) => {
   }
   const ok = saveStoredRecords(records);
   if (ok) {
-    return res.json({ success: true, count: records.filter((r) => r && r.nombre !== 'CORZO').length });
+    return res.json({
+      success: true,
+      count: records.filter((r) => r && MANAGEMENT_EMPLOYEES.has(r.nombre)).length,
+    });
   } else {
     return res.status(500).json({ error: 'Failed to write records to disk' });
   }
@@ -417,286 +369,84 @@ app.post('/api/corzo-records', requireAdmin, (req: Request, res: Response) => {
   }
 });
 
-// GET /api/oficial/status - Real-time open shift status for ENRIQUE GRANT, LUIS E. GRANT, and CORZO
-app.get('/api/oficial/status', (_req: Request, res: Response) => {
-  const openRecords = getAllOficialOpenStatus();
-  res.json({
-    success: true,
-    openRecords,
-    serverTime: new Date().toISOString(),
-  });
-});
-
-// POST /api/oficial/action - Atomic clock-in, clock-out, or switch-predio from security booth
+// POST /api/oficial/action - Direct, write-only independent ENTRADA / SALIDA registration
+// Does NOT read prior status or cross-check across booths.
 app.post('/api/oficial/action', (req: Request, res: Response) => {
-  const { action, employee, predio, timestampData } = req.body as {
-    action: 'clock-in' | 'clock-out' | 'switch-predio';
-    employee: 'ENRIQUE GRANT' | 'LUIS E. GRANT' | 'CORZO';
-    predio: string;
-    timestampData: {
-      semana: number;
-      año: number;
-      dia: string;
-      dateTimeStr: string;
-      datePrefix: string;
-      timeStr: string;
+  const { employee, tipoMovimiento, predio, timestampData } = req.body as {
+    employee?: string;
+    tipoMovimiento?: string;
+    predio?: string;
+    timestampData?: {
+      semana?: number;
+      año?: number;
+      dia?: string;
+      dateTimeStr?: string;
     };
   };
 
-  if (!['ENRIQUE GRANT', 'LUIS E. GRANT', 'CORZO'].includes(employee)) {
+  if (!employee || !ALLOWED_BOOTH_EMPLOYEES.has(employee)) {
     return res.status(400).json({ error: 'Empleado inválido' });
   }
-  if (!['Predio 1', 'Predio 2', 'Predio 3'].includes(predio)) {
+  if (!tipoMovimiento || !ALLOWED_MOVEMENTS.has(tipoMovimiento)) {
+    return res.status(400).json({ error: 'Tipo de movimiento inválido (debe ser ENTRADA o SALIDA)' });
+  }
+  if (!predio || !ALLOWED_PREDIOS.has(predio)) {
     return res.status(400).json({ error: 'Predio inválido' });
   }
-  if (!timestampData || !timestampData.dateTimeStr || !timestampData.datePrefix) {
-    return res.status(400).json({ error: 'Datos de fecha/hora inválidos' });
+
+  const semana = Number(timestampData?.semana);
+  const año = Number(timestampData?.año);
+  const dia = typeof timestampData?.dia === 'string' ? timestampData.dia.trim().toLowerCase() : '';
+  const dateTimeStr =
+    typeof timestampData?.dateTimeStr === 'string' ? timestampData.dateTimeStr.trim() : '';
+
+  if (
+    !Number.isInteger(semana) ||
+    semana < 1 ||
+    semana > 53 ||
+    !Number.isInteger(año) ||
+    año < 2020 ||
+    año > 2100 ||
+    !ALLOWED_SPANISH_DAYS.has(dia) ||
+    !/^\d{1,2}\/\d{1,2}\/\d{4} \d{2}:\d{2}(:\d{2})?$/.test(dateTimeStr)
+  ) {
+    return res.status(400).json({ error: 'Datos de fecha y hora inválidos' });
   }
 
   const isCorzo = employee === 'CORZO';
   const records = isCorzo ? getCorzoRecords() : getStoredRecords();
   const saveFn = isCorzo ? saveCorzoRecords : saveStoredRecords;
 
-  // Find current open record for this employee
-  const openCandidates = records.filter((r) => r.nombre === employee && isOpenRecordServer(r));
-  openCandidates.sort((a, b) => getRecordTimestampServer(b.fechaIngreso) - getRecordTimestampServer(a.fechaIngreso));
-  const currentOpen = openCandidates[0] || null;
-
-  const removePlaceholderForDay = () => {
-    const idx = records.findIndex(
-      (r) =>
-        r.nombre === employee &&
-        String(r.fechaIngreso || '').startsWith(timestampData.datePrefix) &&
-        Number(r.horas) === 0 &&
-        r.observaciones === 'NO HAY DATOS'
-    );
-    if (idx >= 0) {
-      const [removed] = records.splice(idx, 1);
-      return removed;
-    }
-    return null;
+  const newRecord = {
+    id: `rec-of-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    semana,
+    año,
+    dia,
+    predio,
+    fechaIngreso: tipoMovimiento === 'ENTRADA' ? dateTimeStr : '',
+    fechaSalida: tipoMovimiento === 'SALIDA' ? dateTimeStr : '',
+    nombre: employee,
+    horas: 0,
+    tipoMovimiento,
+    observaciones: tipoMovimiento,
   };
 
-  if (action === 'clock-in') {
-    // Safety check: if already open in another predio (concurrency), auto-switch instead
-    if (currentOpen && (currentOpen.predio || 'Predio 3') !== predio) {
-      const prevRecord = { ...currentOpen };
-      const idx = records.findIndex((r) => r.id === currentOpen.id);
-      if (idx >= 0) {
-        records[idx] = {
-          ...records[idx],
-          fechaSalida: timestampData.dateTimeStr,
-          horas: calculateHoursServer(records[idx].fechaIngreso, timestampData.dateTimeStr),
-          observaciones: 'Cierre automático por ingreso en otro predio',
-        };
-      }
-      const removedPlaceholder = removePlaceholderForDay();
-      const newRecord = {
-        id: `rec-of-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        semana: timestampData.semana,
-        año: timestampData.año,
-        dia: timestampData.dia,
-        predio,
-        fechaIngreso: timestampData.dateTimeStr,
-        fechaSalida: `${timestampData.datePrefix} --:--`,
-        nombre: employee,
-        horas: 0,
-        observaciones: '',
-      };
-      records.push(newRecord);
-      saveFn(records);
-      return res.json({
-        success: true,
-        performedAction: 'switch-predio',
-        record: newRecord,
-        closedRecord: idx >= 0 ? records[idx] : null,
-        openRecords: getAllOficialOpenStatus(),
-        undoData: {
-          type: 'revert-switch',
-          employee,
-          createdId: newRecord.id,
-          prevRecord,
-          removedPlaceholder,
-        },
-      });
-    }
+  records.push(newRecord);
+  const saved = saveFn(records);
 
-    const removedPlaceholder = removePlaceholderForDay();
-    const newRecord = {
-      id: `rec-of-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      semana: timestampData.semana,
-      año: timestampData.año,
-      dia: timestampData.dia,
-      predio,
-      fechaIngreso: timestampData.dateTimeStr,
-      fechaSalida: `${timestampData.datePrefix} --:--`,
-      nombre: employee,
-      horas: 0,
-      observaciones: '',
-    };
-    records.push(newRecord);
-    saveFn(records);
-
-    return res.json({
-      success: true,
-      performedAction: 'clock-in',
-      record: newRecord,
-      openRecords: getAllOficialOpenStatus(),
-      undoData: {
-        type: 'delete-created',
-        employee,
-        createdId: newRecord.id,
-        removedPlaceholder,
-      },
-    });
+  if (!saved) {
+    return res.status(500).json({ error: 'No se pudo guardar el registro en la base de datos.' });
   }
 
-  if (action === 'clock-out') {
-    if (!currentOpen) {
-      return res.status(409).json({
-        error: 'No se encontró una entrada abierta para marcar salida.',
-        openRecords: getAllOficialOpenStatus(),
-      });
-    }
-    const prevRecord = { ...currentOpen };
-    const idx = records.findIndex((r) => r.id === currentOpen.id);
-    const computedHours = calculateHoursServer(currentOpen.fechaIngreso, timestampData.dateTimeStr);
-    records[idx] = {
-      ...records[idx],
-      fechaSalida: timestampData.dateTimeStr,
-      horas: computedHours,
-    };
-    saveFn(records);
-
-    return res.json({
-      success: true,
-      performedAction: 'clock-out',
-      record: records[idx],
-      openRecords: getAllOficialOpenStatus(),
-      undoData: {
-        type: 'restore-updated',
-        employee,
-        prevRecord,
-      },
-    });
-  }
-
-  if (action === 'switch-predio') {
-    let prevRecord: any = null;
-    let closedRecord: any = null;
-    if (currentOpen) {
-      prevRecord = { ...currentOpen };
-      const idx = records.findIndex((r) => r.id === currentOpen.id);
-      if (idx >= 0) {
-        records[idx] = {
-          ...records[idx],
-          fechaSalida: timestampData.dateTimeStr,
-          horas: calculateHoursServer(records[idx].fechaIngreso, timestampData.dateTimeStr),
-          observaciones: 'Cierre automático por ingreso en otro predio',
-        };
-        closedRecord = records[idx];
-      }
-    }
-
-    const removedPlaceholder = removePlaceholderForDay();
-    const newRecord = {
-      id: `rec-of-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      semana: timestampData.semana,
-      año: timestampData.año,
-      dia: timestampData.dia,
-      predio,
-      fechaIngreso: timestampData.dateTimeStr,
-      fechaSalida: `${timestampData.datePrefix} --:--`,
-      nombre: employee,
-      horas: 0,
-      observaciones: '',
-    };
-    records.push(newRecord);
-    saveFn(records);
-
-    return res.json({
-      success: true,
-      performedAction: 'switch-predio',
-      record: newRecord,
-      closedRecord,
-      openRecords: getAllOficialOpenStatus(),
-      undoData: prevRecord
-        ? {
-            type: 'revert-switch',
-            employee,
-            createdId: newRecord.id,
-            prevRecord,
-            removedPlaceholder,
-          }
-        : {
-            type: 'delete-created',
-            employee,
-            createdId: newRecord.id,
-            removedPlaceholder,
-          },
-    });
-  }
-
-  return res.status(400).json({ error: 'Acción no reconocida' });
-});
-
-// POST /api/oficial/undo - Undo the last security booth action within 15 seconds
-app.post('/api/oficial/undo', (req: Request, res: Response) => {
-  const { undoData } = req.body as {
-    undoData: {
-      type: 'delete-created' | 'restore-updated' | 'revert-switch';
-      employee: 'ENRIQUE GRANT' | 'LUIS E. GRANT' | 'CORZO';
-      createdId?: string;
-      prevRecord?: any;
-      removedPlaceholder?: any;
-    };
-  };
-
-  if (!undoData || !['ENRIQUE GRANT', 'LUIS E. GRANT', 'CORZO'].includes(undoData.employee)) {
-    return res.status(400).json({ error: 'Datos de deshacer inválidos' });
-  }
-
-  const isCorzo = undoData.employee === 'CORZO';
-  let records = isCorzo ? getCorzoRecords() : getStoredRecords();
-  const saveFn = isCorzo ? saveCorzoRecords : saveStoredRecords;
-
-  if (undoData.type === 'delete-created') {
-    if (undoData.createdId) {
-      records = records.filter((r) => r.id !== undoData.createdId);
-    }
-    if (undoData.removedPlaceholder) {
-      records.push(undoData.removedPlaceholder);
-    }
-  } else if (undoData.type === 'restore-updated') {
-    if (undoData.prevRecord) {
-      const idx = records.findIndex((r) => r.id === undoData.prevRecord.id);
-      if (idx >= 0) {
-        records[idx] = undoData.prevRecord;
-      } else {
-        records.push(undoData.prevRecord);
-      }
-    }
-  } else if (undoData.type === 'revert-switch') {
-    if (undoData.createdId) {
-      records = records.filter((r) => r.id !== undoData.createdId);
-    }
-    if (undoData.prevRecord) {
-      const idx = records.findIndex((r) => r.id === undoData.prevRecord.id);
-      if (idx >= 0) {
-        records[idx] = undoData.prevRecord;
-      } else {
-        records.push(undoData.prevRecord);
-      }
-    }
-    if (undoData.removedPlaceholder) {
-      records.push(undoData.removedPlaceholder);
-    }
-  }
-
-  saveFn(records);
   return res.json({
     success: true,
-    openRecords: getAllOficialOpenStatus(),
+    record: {
+      id: newRecord.id,
+      nombre: newRecord.nombre,
+      tipoMovimiento: newRecord.tipoMovimiento,
+      predio: newRecord.predio,
+      fechaHora: dateTimeStr,
+    },
   });
 });
 

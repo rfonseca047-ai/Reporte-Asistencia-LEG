@@ -161,8 +161,13 @@ export function getWeekDatePhrase(week: number, year: number): string {
 /**
  * Standard key for a week: e.g. "2027-W01", "2026-W44"
  */
-export function getRecordWeekKey(record: { semana: number; fechaIngreso: string; año?: number }): string {
-  const year = record.año || getRecordYear(record.fechaIngreso);
+export function getRecordWeekKey(record: {
+  semana: number;
+  fechaIngreso: string;
+  fechaSalida?: string;
+  año?: number;
+}): string {
+  const year = record.año || getRecordYear(record.fechaIngreso || record.fechaSalida || '');
   return `${year}-W${String(record.semana).padStart(2, '0')}`;
 }
 
@@ -195,7 +200,20 @@ export function formatToExcelDateTime(date: Date): string {
 }
 
 /**
- * Parse string "D/M/YYYY HH:MM" into a Date object
+ * Format Date to "D/M/YYYY HH:MM:SS" for exact security booth tap timestamps
+ */
+export function formatToExcelDateTimeWithSeconds(date: Date): string {
+  const day = date.getDate();
+  const month = date.getMonth() + 1;
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  const seconds = String(date.getSeconds()).padStart(2, '0');
+  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+}
+
+/**
+ * Parse string "D/M/YYYY HH:MM" or "D/M/YYYY HH:MM:SS" into a Date object
  */
 export function parseExcelDateTime(str: string): Date | null {
   if (!str || !str.includes('/') || !str.includes(':')) return null;
@@ -203,11 +221,14 @@ export function parseExcelDateTime(str: string): Date | null {
     const [datePart, timePart] = str.trim().split(' ');
     if (!datePart || !timePart) return null;
     const [day, month, year] = datePart.split('/').map(Number);
-    const [hours, minutes] = timePart.split(':').map(Number);
+    const timeSegments = timePart.split(':').map(Number);
+    const hours = timeSegments[0];
+    const minutes = timeSegments[1];
+    const seconds = timeSegments.length >= 3 && !isNaN(timeSegments[2]) ? timeSegments[2] : 0;
     if (isNaN(day) || isNaN(month) || isNaN(year) || isNaN(hours) || isNaN(minutes)) {
       return null;
     }
-    return new Date(year, month - 1, day, hours, minutes, 0);
+    return new Date(year, month - 1, day, hours, minutes, seconds);
   } catch {
     return null;
   }
@@ -384,12 +405,14 @@ export function getRecordTimestamp(fechaStr: string): number {
 
     let hours = 0;
     let minutes = 0;
+    let seconds = 0;
     if (timePart && timePart.includes(':') && !timePart.includes('--')) {
-      const [h, min] = timePart.split(':').map(Number);
-      if (!isNaN(h)) hours = h;
-      if (!isNaN(min)) minutes = min;
+      const segments = timePart.split(':').map(Number);
+      if (!isNaN(segments[0])) hours = segments[0];
+      if (!isNaN(segments[1])) minutes = segments[1];
+      if (segments.length >= 3 && !isNaN(segments[2])) seconds = segments[2];
     }
-    return new Date(y, m - 1, d, hours, minutes, 0).getTime();
+    return new Date(y, m - 1, d, hours, minutes, seconds).getTime();
   } catch {
     return 0;
   }
@@ -402,13 +425,13 @@ export function getRecordTimestamp(fechaStr: string): number {
  * 3. Empleados agrupados (ENRIQUE GRANT primero, luego LUIS E. GRANT)
  * 4. Dentro de cada semana y empleado: estrictamente cronológico por fecha y hora
  *    (Domingo -> Lunes -> Martes -> Miércoles -> Jueves -> Viernes -> Sábado)
- * 5. En el mismo día con varias entradas: por hora de ingreso ascendente (ej. 09:00 antes de 13:30)
+ * 5. En el mismo día con varias entradas/salidas: por hora ascendente
  */
 export function sortAttendanceRecords(records: VehicleRecord[]): VehicleRecord[] {
   return [...records].sort((a, b) => {
     // 1. Año: de mayor a menor (2027 > 2026)
-    const yearA = a.año || getRecordYear(a.fechaIngreso);
-    const yearB = b.año || getRecordYear(b.fechaIngreso);
+    const yearA = a.año || getRecordYear(a.fechaIngreso || a.fechaSalida);
+    const yearB = b.año || getRecordYear(b.fechaIngreso || b.fechaSalida);
     if (yearB !== yearA) {
       return yearB - yearA;
     }
@@ -423,14 +446,14 @@ export function sortAttendanceRecords(records: VehicleRecord[]): VehicleRecord[]
       return a.nombre.localeCompare(b.nombre);
     }
 
-    // 4. Fecha y hora cronológica (más temprano antes de más tarde)
-    const timeA = getRecordTimestamp(a.fechaIngreso);
-    const timeB = getRecordTimestamp(b.fechaIngreso);
+    // 4. Fecha y hora cronológica (soporta registros directos de ENTRADA o SALIDA)
+    const timeA = getRecordTimestamp(a.fechaIngreso) || getRecordTimestamp(a.fechaSalida);
+    const timeB = getRecordTimestamp(b.fechaIngreso) || getRecordTimestamp(b.fechaSalida);
     if (timeA !== timeB) {
       return timeA - timeB;
     }
 
-    // 5. Si empatan en hora de ingreso, ordenar por hora de salida
+    // 5. Si empatan en hora primaria, ordenar por hora de salida
     const outA = getRecordTimestamp(a.fechaSalida);
     const outB = getRecordTimestamp(b.fechaSalida);
     if (outA !== outB) {

@@ -2,11 +2,24 @@ import * as XLSX from 'xlsx';
 import { VehicleRecord, DriverName } from '../types/vehicle';
 import { formatDecimalHours, SPANISH_DAYS, getWeekNumber, formatToExcelDateTime, getWeekSunday, getRecordYear } from './dateUtils';
 
+function isManagementEmployee(name: string): boolean {
+  return name === 'ENRIQUE GRANT' || name === 'LUIS E. GRANT';
+}
+
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
  * Downloads an actual .xlsx file with proper headers and data types (Management Report: Enrique & Luis only)
  */
 export function exportToXLSX(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Grants.xlsx') {
-  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
+  const safeRecords = records.filter((r) => isManagementEmployee(r.nombre));
   const wb = XLSX.utils.book_new();
 
   // Prepare table rows
@@ -108,7 +121,7 @@ export function exportCorzoToXLSX(records: VehicleRecord[], fileName: string = '
  * Downloads a UTF-8 with BOM CSV compatible with Latin American & Spanish Excel
  */
 export function exportToCSV(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Grants.csv') {
-  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
+  const safeRecords = records.filter((r) => isManagementEmployee(r.nombre));
   const headers = ['SEMANA', 'DIA', 'PREDIO', 'INGRESO', 'SALIDA', 'NOMBRE', 'HORAS', 'OBSERVACIONES'];
   const rows = safeRecords.map((rec) => [
     rec.semana,
@@ -137,7 +150,7 @@ export function exportToCSV(records: VehicleRecord[], fileName: string = 'Contro
  * Copies table data in TSV format for instant pasting into Google Sheets or Excel
  */
 export async function copyForGoogleSheets(records: VehicleRecord[]): Promise<boolean> {
-  const safeRecords = records.filter((r) => r.nombre !== 'CORZO');
+  const safeRecords = records.filter((r) => isManagementEmployee(r.nombre));
   const headers = ['SEMANA', 'DIA', 'PREDIO', 'INGRESO', 'SALIDA', 'NOMBRE', 'HORAS', 'OBSERVACIONES'];
   const lines = safeRecords.map((rec) =>
     [
@@ -182,12 +195,14 @@ export function generateWeeklyFill(
 
     // Check if employee already has records on this specific calendar day
     const dayRecords = existingRecords.filter((r) => {
-      const rYear = r.año || getRecordYear(r.fechaIngreso);
+      const rYear = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
       return (
         r.semana === weekNumber &&
         rYear === year &&
         r.nombre === driver &&
-        (r.fechaIngreso.startsWith(datePrefix) || r.dia.toLowerCase() === dayName.toLowerCase())
+        ((r.fechaIngreso || '').startsWith(datePrefix) ||
+          (r.fechaSalida || '').startsWith(datePrefix) ||
+          r.dia.toLowerCase() === dayName.toLowerCase())
       );
     });
 
@@ -218,16 +233,17 @@ export function generateWeeklyFill(
  * or shared directly via WhatsApp / Email.
  */
 export function exportToHTML(records: VehicleRecord[], fileName: string = 'Control_De_Asistencia_Grants.html') {
-  const enriqueHours = records
+  const safeRecords = records.filter((r) => isManagementEmployee(r.nombre));
+  const enriqueHours = safeRecords
     .filter((r) => r.nombre === 'ENRIQUE GRANT')
     .reduce((acc, r) => acc + (r.horas || 0), 0);
-  const luisHours = records
+  const luisHours = safeRecords
     .filter((r) => r.nombre === 'LUIS E. GRANT')
     .reduce((acc, r) => acc + (r.horas || 0), 0);
   const totalHours = enriqueHours + luisHours;
-  const pendingCount = records.filter((r) => r.observaciones?.includes('PENDIENTE')).length;
+  const pendingCount = safeRecords.filter((r) => r.observaciones?.includes('PENDIENTE')).length;
 
-  const rowsHtml = records
+  const rowsHtml = safeRecords
     .map((r) => {
       const isPending = r.observaciones?.includes('PENDIENTE');
       const isNoData = r.observaciones === 'NO HAY DATOS';
@@ -239,15 +255,15 @@ export function exportToHTML(records: VehicleRecord[], fileName: string = 'Contr
 
       return `
         <tr style="background-color: ${isPending ? '#fffbeb' : isYellow ? '#fef9c3' : '#ffffff'};">
-          <td style="background-color: #fce7f3; text-align: center; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px;">${r.semana}</td>
-          <td style="text-transform: capitalize; border: 1px solid #cbd5e1; padding: 8px;">${r.dia}</td>
-          <td style="font-weight: bold; border: 1px solid #cbd5e1; padding: 8px; text-align: center; color: #065f46; background-color: #ecfdf5;">${r.predio || 'Predio 3'}</td>
-          <td style="font-family: monospace; border: 1px solid #cbd5e1; padding: 8px; background-color: ${isYellow ? '#fef08a' : 'transparent'};">${r.fechaIngreso}</td>
-          <td style="font-family: monospace; border: 1px solid #cbd5e1; padding: 8px; background-color: ${isYellow ? '#fef08a' : 'transparent'};">${r.fechaSalida}</td>
-          <td style="background-color: ${driverBg}; color: ${driverColor}; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px;">${r.nombre}</td>
-          <td style="font-family: monospace; font-weight: bold; text-align: right; border: 1px solid #cbd5e1; padding: 8px;">${formatDecimalHours(r.horas)}</td>
+          <td style="background-color: #fce7f3; text-align: center; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(r.semana)}</td>
+          <td style="text-transform: capitalize; border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(r.dia)}</td>
+          <td style="font-weight: bold; border: 1px solid #cbd5e1; padding: 8px; text-align: center; color: #065f46; background-color: #ecfdf5;">${escapeHtml(r.predio || 'Predio 3')}</td>
+          <td style="font-family: monospace; border: 1px solid #cbd5e1; padding: 8px; background-color: ${isYellow ? '#fef08a' : 'transparent'};">${escapeHtml(r.fechaIngreso || '—')}</td>
+          <td style="font-family: monospace; border: 1px solid #cbd5e1; padding: 8px; background-color: ${isYellow ? '#fef08a' : 'transparent'};">${escapeHtml(r.fechaSalida || '—')}</td>
+          <td style="background-color: ${driverBg}; color: ${driverColor}; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(r.nombre)}</td>
+          <td style="font-family: monospace; font-weight: bold; text-align: right; border: 1px solid #cbd5e1; padding: 8px;">${escapeHtml(formatDecimalHours(r.horas))}</td>
           <td style="border: 1px solid #cbd5e1; padding: 8px; ${isPending ? 'color: #92400e; font-weight: bold;' : isNoData ? 'color: #64748b;' : ''}">
-            ${isPending ? '⚠️ PENDIENTE DE VERIFICACIÓN' : r.observaciones || ''}
+            ${isPending ? '⚠️ PENDIENTE DE VERIFICACIÓN' : escapeHtml(r.observaciones || '')}
           </td>
         </tr>
       `;
