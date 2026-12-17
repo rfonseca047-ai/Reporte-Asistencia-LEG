@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Attendance entry or direct booth punch for management employees (ENRIQUE GRANT and LUIS E. GRANT only).",
+      "type": "object",
+      "properties": {
+        "semana": {
+          "type": "number",
+          "description": "Work week number (1 to 53)."
+        },
+        "año": {
+          "type": "number",
+          "description": "Work week year (2020 to 2100)."
+        },
+        "dia": {
+          "type": "string",
+          "enum": ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+          "maxLength": 20,
+          "description": "Spanish day of the week."
+        },
+        "predio": {
+          "type": "string",
+          "enum": ["Predio 1", "Predio 2", "Predio 3"],
+          "maxLength": 20,
+          "description": "Security booth / predio identifier."
+        },
+        "fechaIngreso": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^$|^\\d{1,2}/\\d{1,2}/\\d{4} (\\d{2}:\\d{2}(:\\d{2})?|--:--)$",
+          "description": "Entry date and time string (D/M/YYYY HH:MM or D/M/YYYY HH:MM:SS) or empty for direct SALIDA."
+        },
+        "fechaSalida": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^$|^\\d{1,2}/\\d{1,2}/\\d{4} (\\d{2}:\\d{2}(:\\d{2})?|--:--)$",
+          "description": "Exit date and time string (D/M/YYYY HH:MM or D/M/YYYY HH:MM:SS) or empty for direct ENTRADA."
+        },
+        "nombre": {
+          "type": "string",
+          "enum": ["ENRIQUE GRANT", "LUIS E. GRANT"],
+          "maxLength": 30,
+          "description": "Management employee name."
+        },
+        "horas": {
+          "type": "number",
+          "description": "Worked hours in decimal format (0 to 24)."
+        },
+        "observaciones": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Notes or direct movement label."
+        },
+        "tipoMovimiento": {
+          "type": "string",
+          "enum": ["ENTRADA", "SALIDA"],
+          "maxLength": 10,
+          "description": "Optional direct security booth movement type."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp."
+        }
+      },
+      "required": [
+        "semana",
+        "año",
+        "dia",
+        "predio",
+        "fechaIngreso",
+        "fechaSalida",
+        "nombre",
+        "horas",
+        "observaciones",
+        "createdAt"
+      ]
+    },
+    "CorzoRecord": {
+      "title": "CorzoRecord",
+      "description": "Independent attendance entry or direct booth punch exclusively for CORZO.",
+      "type": "object",
+      "properties": {
+        "semana": {
+          "type": "number",
+          "description": "Work week number (1 to 53)."
+        },
+        "año": {
+          "type": "number",
+          "description": "Work week year (2020 to 2100)."
+        },
+        "dia": {
+          "type": "string",
+          "enum": ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+          "maxLength": 20,
+          "description": "Spanish day of the week."
+        },
+        "predio": {
+          "type": "string",
+          "enum": ["Predio 1", "Predio 2", "Predio 3"],
+          "maxLength": 20,
+          "description": "Security booth / predio identifier."
+        },
+        "fechaIngreso": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^$|^\\d{1,2}/\\d{1,2}/\\d{4} (\\d{2}:\\d{2}(:\\d{2})?|--:--)$",
+          "description": "Entry date and time string or empty for direct SALIDA."
+        },
+        "fechaSalida": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^$|^\\d{1,2}/\\d{1,2}/\\d{4} (\\d{2}:\\d{2}(:\\d{2})?|--:--)$",
+          "description": "Exit date and time string or empty for direct ENTRADA."
+        },
+        "nombre": {
+          "type": "string",
+          "enum": ["CORZO"],
+          "maxLength": 10,
+          "description": "Fixed employee name CORZO."
+        },
+        "horas": {
+          "type": "number",
+          "description": "Worked hours in decimal format (0 to 24)."
+        },
+        "observaciones": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Notes or direct movement label."
+        },
+        "tipoMovimiento": {
+          "type": "string",
+          "enum": ["ENTRADA", "SALIDA"],
+          "maxLength": 10,
+          "description": "Optional direct security booth movement type."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp."
+        }
+      },
+      "required": [
+        "semana",
+        "año",
+        "dia",
+        "predio",
+        "fechaIngreso",
+        "fechaSalida",
+        "nombre",
+        "horas",
+        "observaciones",
+        "createdAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account entry keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120,
+          "description": "Verified administrator email."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 10,
+          "description": "Administrator role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/attendance_records/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Management attendance records exclusively for ENRIQUE GRANT and LUIS E. GRANT."
+    },
+    "/corzo_records/{recordId}": {
+      "schema": { "$ref": "#/entities/CorzoRecord" },
+      "description": "Independent attendance records exclusively for CORZO."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized administrator directory for RBAC verification."
+    }
+  }
+}

@@ -1,9 +1,14 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { VehicleRecord } from '../types/vehicle';
 import { WeekOption } from './ExcelTable';
 import { RecordModal } from './RecordModal';
 import { Navbar } from './Navbar';
 import { exportCorzoToXLSX } from '../utils/excelExporter';
+import {
+  fetchCorzoRecords,
+  saveCorzoRecord,
+  deleteCorzoRecord,
+} from '../services/firestoreRecords';
 import {
   formatDecimalHours,
   sortAttendanceRecords,
@@ -25,23 +30,15 @@ import {
   PlusCircle,
   CheckCircle2,
   Info,
+  RefreshCw,
 } from 'lucide-react';
 
-const CORZO_CACHE_KEY = 'control_asistencia_corzo_records_v1';
-
 interface CorzoPanelProps {
-  adminToken: string;
   onNavigate: (url: string) => void;
   onLogout: () => void;
-  onUnauthorized: () => void;
 }
 
-export const CorzoPanel: React.FC<CorzoPanelProps> = ({
-  adminToken,
-  onNavigate,
-  onLogout,
-  onUnauthorized,
-}) => {
+export const CorzoPanel: React.FC<CorzoPanelProps> = ({ onNavigate, onLogout }) => {
   const currentWeekKey = useMemo(() => getCurrentWeekKey(), []);
   const currentWeekObj = useMemo(() => getWeekAndYear(new Date()), []);
 
@@ -49,21 +46,9 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
     document.title = 'CONTROL DE ASISTENCIA — CORZO';
   }, []);
 
-  const [records, setRecords] = useState<VehicleRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(CORZO_CACHE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return sortAttendanceRecords(parsed.filter((r) => r && r.nombre === 'CORZO'));
-        }
-      }
-    } catch (e) {
-      console.error('Error reading Corzo cache:', e);
-    }
-    return [];
-  });
-
+  const [records, setRecords] = useState<VehicleRecord[]>([]);
+  const [firestoreIds, setFirestoreIds] = useState<Set<string>>(() => new Set());
+  const [loading, setLoading] = useState<boolean>(true);
   const [selectedWeek, setSelectedWeek] = useState<string>('all');
   const [selectedPredio, setSelectedPredio] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -72,81 +57,34 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
   const [editingRecord, setEditingRecord] = useState<VehicleRecord | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  const lastMutationAtRef = useRef<number>(0);
-
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
 
-  const fetchCorzoFromServer = useCallback(async () => {
+  const loadCorzoFromFirestore = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await fetch('/api/corzo-records', {
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.success && Array.isArray(data.records)) {
-        if (Date.now() - lastMutationAtRef.current < 2500) {
-          return;
-        }
-        const clean = sortAttendanceRecords(
-          data.records.filter((r: VehicleRecord) => r && r.nombre === 'CORZO')
-        );
-        setRecords(clean);
-        try {
-          localStorage.setItem(CORZO_CACHE_KEY, JSON.stringify(clean));
-        } catch {
-          // ignore storage errors
-        }
-      }
+      const remote = await fetchCorzoRecords();
+      const clean = sortAttendanceRecords(remote.filter((r) => r && r.nombre === 'CORZO'));
+      setRecords(clean);
+      setFirestoreIds(new Set(clean.map((r) => r.id)));
     } catch (err) {
-      console.warn('No se pudo sincronizar Corzo con el servidor:', err);
+      console.error('Error cargando registros de CORZO desde Firestore:', err);
+      showToast('No se pudieron cargar los registros de CORZO.', 'error');
+    } finally {
+      setLoading(false);
     }
-  }, [adminToken, onUnauthorized]);
+  }, []);
 
   useEffect(() => {
-    fetchCorzoFromServer();
-    const interval = setInterval(fetchCorzoFromServer, 8000);
-    const handleFocus = () => fetchCorzoFromServer();
+    loadCorzoFromFirestore();
+    const handleFocus = () => loadCorzoFromFirestore();
     window.addEventListener('focus', handleFocus);
     return () => {
-      clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [fetchCorzoFromServer]);
-
-  const persistCorzoRecords = async (nextRecords: VehicleRecord[]) => {
-    const clean = sortAttendanceRecords(nextRecords.filter((r) => r && r.nombre === 'CORZO'));
-    lastMutationAtRef.current = Date.now();
-    setRecords(clean);
-    try {
-      localStorage.setItem(CORZO_CACHE_KEY, JSON.stringify(clean));
-    } catch {
-      // ignore
-    }
-    try {
-      const res = await fetch('/api/corzo-records', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ records: clean }),
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-      }
-    } catch (err) {
-      console.error('Error guardando registros de Corzo:', err);
-    }
-  };
+  }, [loadCorzoFromFirestore]);
 
   // Active calendar date derived from selectedWeek (defaults to today)
   const currentActiveDate = useMemo(() => {
@@ -185,7 +123,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
 
     const options: WeekOption[] = [];
 
-    // Future years beyond 2027
     Array.from(customYears)
       .filter((y) => y > 2027)
       .sort((a, b) => b - a)
@@ -206,7 +143,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
         }
       });
 
-    // Year 2027
     for (let w = 52; w >= 1; w--) {
       const key = `2027-W${String(w).padStart(2, '0')}`;
       const range = getWeekDateRange(w, 2027);
@@ -221,7 +157,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
       });
     }
 
-    // Year 2026 (from week 52 down to 44 or earliest Corzo record)
     let minWeek2026 = Math.min(44, currentWeekObj.week);
     records.forEach((r) => {
       const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
@@ -250,7 +185,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
   const weeks2026 = availableWeeks.filter((w) => w.year === 2026);
   const weeksOther = availableWeeks.filter((w) => w.year !== 2026 && w.year !== 2027);
 
-  // Filtered records for summary & table
   const weekFilteredRecords = useMemo(() => {
     if (selectedWeek === 'all') return records;
     return records.filter((r) => getRecordWeekKey(r) === selectedWeek);
@@ -279,7 +213,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
     );
   }, [weekFilteredRecords, selectedPredio, searchQuery]);
 
-  // Summary card metrics
   const corzoHoursWeek = useMemo(() => {
     const source = selectedPredio === 'all' ? weekFilteredRecords : filteredRecords;
     return source.reduce((acc, r) => acc + (Number(r.horas) || 0), 0);
@@ -304,7 +237,6 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
     return 'Semana seleccionada';
   }, [selectedWeek]);
 
-  // Handlers
   const handleAddNew = () => {
     setEditingRecord(null);
     setRecordModalMode('add');
@@ -344,32 +276,52 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
 
   const handleDeleteRecord = async (id: string) => {
     if (!window.confirm('¿Estás seguro de eliminar este registro de CORZO?')) return;
-    const next = records.filter((r) => r.id !== id);
-    await persistCorzoRecords(next);
-    showToast('Registro de CORZO eliminado', 'info');
+    try {
+      await deleteCorzoRecord(id);
+      setRecords((prev) => prev.filter((r) => r.id !== id));
+      setFirestoreIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      showToast('Registro de CORZO eliminado de Firestore', 'info');
+    } catch (err) {
+      console.error('Error eliminando registro de CORZO:', err);
+      showToast('No se pudo eliminar el registro de CORZO.', 'error');
+    }
   };
 
   const handleSaveRecord = async (savedRecord: VehicleRecord, keepOpenForNext?: boolean) => {
     const corzoRecord: VehicleRecord = { ...savedRecord, nombre: 'CORZO' };
-    const weekKey = getRecordWeekKey(corzoRecord);
-    if (selectedWeek !== 'all') {
-      setSelectedWeek(weekKey);
-    }
+    const exists = firestoreIds.has(corzoRecord.id);
 
-    const next = [...records];
-    const index = next.findIndex((r) => r.id === corzoRecord.id);
-    if (index >= 0) {
-      next[index] = corzoRecord;
-    } else {
-      next.push(corzoRecord);
-    }
+    try {
+      const persisted = await saveCorzoRecord(corzoRecord, exists);
+      const weekKey = getRecordWeekKey(persisted);
+      if (selectedWeek !== 'all') {
+        setSelectedWeek(weekKey);
+      }
 
-    await persistCorzoRecords(next);
+      setRecords((prev) => {
+        const next = [...prev];
+        const idx = next.findIndex((r) => r.id === persisted.id);
+        if (idx >= 0) {
+          next[idx] = persisted;
+        } else {
+          next.push(persisted);
+        }
+        return sortAttendanceRecords(next.filter((r) => r && r.nombre === 'CORZO'));
+      });
+      setFirestoreIds((prev) => new Set(prev).add(persisted.id));
 
-    if (keepOpenForNext) {
-      showToast('Entrada de CORZO guardada. Puedes agregar otra línea.', 'success');
-    } else {
-      showToast(`Registro de CORZO guardado (Semana ${corzoRecord.semana})`, 'success');
+      if (keepOpenForNext) {
+        showToast('Entrada de CORZO guardada en Firestore. Puedes agregar otra línea.', 'success');
+      } else {
+        showToast(`Registro de CORZO guardado (Semana ${persisted.semana})`, 'success');
+      }
+    } catch (err) {
+      console.error('Error guardando registro de CORZO:', err);
+      showToast('No se pudo guardar el registro de CORZO.', 'error');
     }
   };
 
@@ -510,6 +462,17 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
               />
 
               <button
+                type="button"
+                onClick={loadCorzoFromFirestore}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 shadow-xs transition-colors"
+                title="Recargar registros desde Firestore"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Actualizar</span>
+              </button>
+
+              <button
                 onClick={handleExportExcel}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 shadow-xs transition-colors"
               >
@@ -562,7 +525,13 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {filteredRecords.length === 0 ? (
+                {loading && records.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-12 text-center text-slate-500 bg-white">
+                      Cargando registros de CORZO desde Firestore...
+                    </td>
+                  </tr>
+                ) : filteredRecords.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-slate-400 bg-white">
                       <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto">
@@ -574,7 +543,7 @@ export const CorzoPanel: React.FC<CorzoPanelProps> = ({
                             No hay registros de CORZO para los filtros actuales
                           </p>
                           <p className="text-xs text-slate-500 mt-1">
-                            Las entradas marcadas por los oficiales de seguridad en /oficial o agregadas manualmente aparecerán aquí.
+                            Las entradas y salidas marcadas por los oficiales en /?vista=oficial o agregadas manualmente aparecerán aquí.
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center justify-center gap-2 mt-1">

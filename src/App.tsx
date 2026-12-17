@@ -1,4 +1,12 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { auth } from './firebase';
+import {
+  isAuthorizedAdmin,
+  fetchManagementRecords,
+  saveManagementRecord,
+  deleteManagementRecord,
+} from './services/firestoreRecords';
 import { VehicleRecord, DriverName } from './types/vehicle';
 import { INITIAL_VEHICLE_RECORDS } from './data/initialData';
 import { Navbar } from './components/Navbar';
@@ -10,6 +18,7 @@ import { AbsenceModal } from './components/AbsenceModal';
 import { CorzoPanel } from './components/CorzoPanel';
 import { OficialView } from './components/OficialView';
 import { AdminPortalView } from './components/AdminPortalView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { exportToXLSX, generateWeeklyFill } from './utils/excelExporter';
 import {
   getSpanishDay,
@@ -21,28 +30,7 @@ import {
   parseWeekKey,
   getRecordYear,
 } from './utils/dateUtils';
-import {
-  CheckCircle2,
-  Info,
-} from 'lucide-react';
-
-const MGMT_STORAGE_KEY = 'control_asistencia_grants_records_v4';
-const SENSITIVE_CACHE_KEYS = [
-  MGMT_STORAGE_KEY,
-  'control_asistencia_grants_records_v3',
-  'control_asistencia_grants_records_v2',
-  'control_asistencia_grants_records',
-  'control_vehicular_records',
-  'control_asistencia_corzo_records_v1',
-];
-
-function clearSensitiveLocalCaches() {
-  try {
-    SENSITIVE_CACHE_KEYS.forEach((k) => localStorage.removeItem(k));
-  } catch {
-    // ignore storage errors
-  }
-}
+import { CheckCircle2, Info, RefreshCw } from 'lucide-react';
 
 function filterManagementRecords(list: VehicleRecord[]): VehicleRecord[] {
   return sortAttendanceRecords(
@@ -76,10 +64,11 @@ function resolveActiveView(pathname: string, search: string): '/' | '/corzo' | '
   return '/';
 }
 
-export default function App() {
+function AppShell() {
   const [route, setRoute] = useState<{ pathname: string; search: string }>(() => parseLocationRoute());
-  // Keep admin session token strictly in React memory (never localStorage/sessionStorage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -89,210 +78,135 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
+      if (user) {
+        const authorized = await isAuthorizedAdmin(user);
+        setIsAdminUser(authorized);
+      } else {
+        setIsAdminUser(false);
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
   const navigateTo = useCallback((url: string) => {
     window.history.pushState({}, '', url);
     setRoute(parseLocationRoute());
   }, []);
 
-  const handleUnauthorized = useCallback(() => {
-    setAdminToken(null);
-    clearSensitiveLocalCaches();
-  }, []);
-
-  const handleLogout = useCallback(() => {
-    const token = adminToken;
-    setAdminToken(null);
-    clearSensitiveLocalCaches();
-    if (token) {
-      fetch('/api/admin/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
+  const handleLogout = useCallback(async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
     }
+    setIsAdminUser(false);
     navigateTo('/');
-  }, [adminToken, navigateTo]);
+  }, [navigateTo]);
 
   const activeView = resolveActiveView(route.pathname, route.search);
 
-  // Security Booth View (/oficial or /?vista=oficial) is accessible directly without admin password
+  // Security Booth View (/oficial or /?vista=oficial) is write-only and accessible directly without admin sign-in
   if (activeView === '/oficial') {
     return <OficialView urlSearch={route.search} onNavigate={navigateTo} />;
   }
 
-  // Detail panels (/ and /corzo or /?vista=corzo) require Administrator authentication
-  if (!adminToken) {
+  // Detail panels (/ and /corzo or /?vista=corzo) require verified Administrator Firebase Auth
+  if (!authReady || !currentUser || !isAdminUser) {
     return (
       <AdminPortalView
         targetPath={activeView === '/corzo' ? '/corzo' : '/'}
-        onAuthenticated={(token) => setAdminToken(token)}
+        authReady={authReady}
+        currentUser={currentUser}
+        isUnauthorizedUser={Boolean(authReady && currentUser && !isAdminUser)}
         onNavigate={navigateTo}
       />
     );
   }
 
   if (activeView === '/corzo') {
-    return (
-      <CorzoPanel
-        adminToken={adminToken}
-        onNavigate={navigateTo}
-        onLogout={handleLogout}
-        onUnauthorized={handleUnauthorized}
-      />
-    );
+    return <CorzoPanel onNavigate={navigateTo} onLogout={handleLogout} />;
   }
 
+  return <ManagementApp onNavigate={navigateTo} onLogout={handleLogout} />;
+}
+
+export default function App() {
   return (
-    <ManagementApp
-      adminToken={adminToken}
-      onNavigate={navigateTo}
-      onLogout={handleLogout}
-      onUnauthorized={handleUnauthorized}
-    />
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
   );
 }
 
 interface ManagementAppProps {
-  adminToken: string;
   onNavigate: (url: string) => void;
   onLogout: () => void;
-  onUnauthorized: () => void;
 }
 
-function ManagementApp({
-  adminToken,
-  onNavigate,
-  onLogout,
-  onUnauthorized,
-}: ManagementAppProps) {
-  // Ensure the browser tab title is ALWAYS "CONTROL DE ASISTENCIA GRANT´S"
+const DELETED_BASELINE_KEY = 'control_asistencia_deleted_baseline_ids_v1';
+
+function getDeletedBaselineIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_BASELINE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return new Set(parsed.map(String));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function mergeBaselineAndFirestore(
+  remoteRecords: VehicleRecord[],
+  deletedBaselineIds: Set<string>
+): VehicleRecord[] {
+  const byId = new Map<string, VehicleRecord>();
+
+  // Load read-only historical baseline (Weeks 23-44 2026) unless deleted
+  INITIAL_VEHICLE_RECORDS.forEach((rec) => {
+    if (!deletedBaselineIds.has(rec.id)) {
+      byId.set(rec.id, rec);
+    }
+  });
+
+  // Live Firestore records always take precedence over baseline records
+  remoteRecords.forEach((rec) => {
+    byId.set(rec.id, rec);
+  });
+
+  return filterManagementRecords(Array.from(byId.values()));
+}
+
+function ManagementApp({ onNavigate, onLogout }: ManagementAppProps) {
   useEffect(() => {
     document.title = 'CONTROL DE ASISTENCIA GRANT´S';
   }, []);
 
-  const [records, setRecords] = useState<VehicleRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(MGMT_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return filterManagementRecords(parsed);
-        }
-      }
-    } catch (e) {
-      console.error('Error reading localStorage', e);
-    }
-    return [];
-  });
+  const [records, setRecords] = useState<VehicleRecord[]>(() =>
+    mergeBaselineAndFirestore([], getDeletedBaselineIds())
+  );
+  const [firestoreIds, setFirestoreIds] = useState<Set<string>>(() => new Set());
+  const [loading, setLoading] = useState<boolean>(true);
 
-  // Filters state - Por defecto inicia en la semana actual 44 del 2026 ("2026-W44")
   const [selectedWeek, setSelectedWeek] = useState<string | number | 'all'>('2026-W44');
   const [selectedDriver, setSelectedDriver] = useState<DriverName | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Modals state
   const [isAbsenceOpen, setIsAbsenceOpen] = useState(false);
   const [isReferenceOpen, setIsReferenceOpen] = useState(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [recordModalMode, setRecordModalMode] = useState<'add' | 'edit' | 'resolve'>('add');
   const [editingRecord, setEditingRecord] = useState<VehicleRecord | null>(null);
 
-  // User feedback states
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  const lastMutationAtRef = useRef<number>(0);
-
-  const syncRecordsToServer = useCallback(
-    (nextRecords: VehicleRecord[]) => {
-      const clean = filterManagementRecords(nextRecords);
-      lastMutationAtRef.current = Date.now();
-      try {
-        localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(clean));
-      } catch (e) {
-        console.error('Error writing to localStorage', e);
-      }
-      fetch('/api/records', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ records: clean }),
-      })
-        .then((res) => {
-          if (res.status === 401) {
-            onUnauthorized();
-          }
-        })
-        .catch((err) => {
-          console.error('Failed to sync records to server database:', err);
-        });
-    },
-    [adminToken, onUnauthorized]
-  );
-
-  const fetchManagementFromServer = useCallback(async () => {
-    try {
-      const res = await fetch('/api/records', {
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.success && Array.isArray(data.records)) {
-        if (data.records.length > 0) {
-          if (Date.now() - lastMutationAtRef.current < 2500) {
-            return;
-          }
-          const clean = filterManagementRecords(data.records);
-          setRecords(clean);
-          try {
-            localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(clean));
-          } catch {
-            // ignore
-          }
-        } else {
-          // Server DB empty: seed with initial records once
-          const seedRecords = filterManagementRecords(INITIAL_VEHICLE_RECORDS);
-          setRecords(seedRecords);
-          if (seedRecords.length > 0) {
-            syncRecordsToServer(seedRecords);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Backend database not reachable yet, using local cache:', err);
-    }
-  }, [adminToken, onUnauthorized, syncRecordsToServer]);
-
-  // Fetch latest persistent records on mount, focus, and every 8s (live booth updates)
-  useEffect(() => {
-    fetchManagementFromServer();
-    const interval = setInterval(fetchManagementFromServer, 8000);
-    const onFocus = () => fetchManagementFromServer();
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [fetchManagementFromServer]);
-
-  // Keep localStorage cache synchronized with state without overwriting server on mount
-  useEffect(() => {
-    if (records.length === 0) return;
-    try {
-      localStorage.setItem(MGMT_STORAGE_KEY, JSON.stringify(records));
-    } catch (e) {
-      console.error('Error writing to localStorage', e);
-    }
-  }, [records]);
-
-  // Show temporary toast
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => {
@@ -300,7 +214,30 @@ function ManagementApp({
     }, 3500);
   };
 
-  // Active calendar date derived from selectedWeek (defaults to Sunday of the active week or 2026-10-29 for week 44)
+  const loadFromFirestore = useCallback(async () => {
+    setLoading(true);
+    try {
+      const remote = await fetchManagementRecords();
+      setFirestoreIds(new Set(remote.map((r) => r.id)));
+      setRecords(mergeBaselineAndFirestore(remote, getDeletedBaselineIds()));
+    } catch (err) {
+      console.error('Error cargando registros desde Firestore:', err);
+      showToast('No se pudieron cargar los registros desde Firestore.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Load live Firestore records on mount and when returning focus to the tab (no setInterval polling)
+  useEffect(() => {
+    loadFromFirestore();
+    const onFocus = () => loadFromFirestore();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [loadFromFirestore]);
+
   const currentActiveDate = useMemo(() => {
     if (selectedWeek !== 'all') {
       if (typeof selectedWeek === 'string' && selectedWeek.includes('-W')) {
@@ -320,7 +257,6 @@ function ManagementApp({
     return '2026-10-29';
   }, [selectedWeek]);
 
-  // Distinct available weeks - Complete support for 2027 and remaining 2026 weeks
   const availableWeeks: WeekOption[] = useMemo(() => {
     const countMap = new Map<string, number>();
     const customYears = new Set<number>([2026, 2027]);
@@ -334,7 +270,6 @@ function ManagementApp({
 
     const options: WeekOption[] = [];
 
-    // 1. Any future years beyond 2027 (e.g. 2028+)
     Array.from(customYears)
       .filter((y) => y > 2027)
       .sort((a, b) => b - a)
@@ -356,7 +291,6 @@ function ManagementApp({
         }
       });
 
-    // 2. Future Year 2027 (All weeks from 52 down to 1 ready for future entry)
     for (let w = 52; w >= 1; w--) {
       const key = `2027-W${String(w).padStart(2, '0')}`;
       const range = getWeekDateRange(w, 2027);
@@ -371,7 +305,6 @@ function ManagementApp({
       });
     }
 
-    // 3. Year 2026 (From week 52 down to week 23 / earliest in records)
     let minWeek2026 = 23;
     records.forEach((r) => {
       const yr = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
@@ -396,12 +329,6 @@ function ManagementApp({
     return options;
   }, [records]);
 
-  // Pending count
-  const pendingCount = useMemo(() => {
-    return records.filter((r) => r.observaciones?.toLowerCase().includes('pendiente')).length;
-  }, [records]);
-
-  // Handlers
   const handleAddNewRecord = () => {
     setEditingRecord(null);
     setRecordModalMode('add');
@@ -409,7 +336,8 @@ function ManagementApp({
   };
 
   const handleAddDayMovement = (baseRecord: VehicleRecord) => {
-    const dateOnly = (baseRecord.fechaIngreso || baseRecord.fechaSalida || '').split(' ')[0] || '29/10/2026';
+    const dateOnly =
+      (baseRecord.fechaIngreso || baseRecord.fechaSalida || '').split(' ')[0] || '29/10/2026';
     const nextPredio =
       baseRecord.predio === 'Predio 1'
         ? 'Predio 2'
@@ -418,8 +346,9 @@ function ManagementApp({
         : 'Predio 1';
 
     const templateRecord: VehicleRecord = {
-      id: '', // Empty ID ensures it creates a new line/row for this day
+      id: '',
       semana: baseRecord.semana,
+      año: baseRecord.año,
       dia: baseRecord.dia,
       predio: nextPredio,
       fechaIngreso: `${dateOnly} 13:30`,
@@ -445,79 +374,81 @@ function ManagementApp({
     setIsRecordModalOpen(true);
   };
 
-  const handleDeleteRecord = (id: string) => {
-    if (window.confirm('¿Estás seguro de eliminar este registro?')) {
-      setRecords((prev) => {
-        const next = filterManagementRecords(prev.filter((r) => r.id !== id));
-        syncRecordsToServer(next);
-        return next;
-      });
+  const handleDeleteRecord = async (id: string) => {
+    if (!window.confirm('¿Estás seguro de eliminar este registro?')) return;
+    try {
+      if (firestoreIds.has(id)) {
+        await deleteManagementRecord(id);
+        setFirestoreIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+      if (INITIAL_VEHICLE_RECORDS.some((r) => r.id === id)) {
+        const deleted = getDeletedBaselineIds();
+        deleted.add(id);
+        try {
+          localStorage.setItem(DELETED_BASELINE_KEY, JSON.stringify(Array.from(deleted)));
+        } catch {
+          // ignore
+        }
+      }
+      setRecords((prev) => filterManagementRecords(prev.filter((r) => r.id !== id)));
       showToast('Registro eliminado de la base de datos', 'info');
+    } catch (err) {
+      console.error('Error eliminando registro:', err);
+      showToast('No se pudo eliminar el registro.', 'error');
     }
   };
 
-  const handleSaveRecord = (savedRecord: VehicleRecord, keepOpenForNext?: boolean) => {
-    // Enforce management-only employees on /
+  const handleSaveRecord = async (savedRecord: VehicleRecord, keepOpenForNext?: boolean) => {
     if (savedRecord.nombre !== 'ENRIQUE GRANT' && savedRecord.nombre !== 'LUIS E. GRANT') {
       return;
     }
 
-    // 1. Automatically switch to the week of the record so it is immediately visible!
-    const weekKey = getRecordWeekKey(savedRecord);
-    setSelectedWeek(weekKey);
+    const exists = firestoreIds.has(savedRecord.id);
+    try {
+      const persisted = await saveManagementRecord(savedRecord, exists);
 
-    // 2. Clear filters that could hide the new record
-    if (selectedDriver !== 'all' && selectedDriver !== savedRecord.nombre) {
-      setSelectedDriver('all');
-    }
-    if (statusFilter !== 'all') {
-      setStatusFilter('all');
-    }
+      const weekKey = getRecordWeekKey(persisted);
+      setSelectedWeek(weekKey);
 
-    // 3. Update records state and write to both localStorage and server
-    setRecords((prev) => {
-      let next = [...prev];
+      if (selectedDriver !== 'all' && selectedDriver !== persisted.nombre) {
+        setSelectedDriver('all');
+      }
+      if (statusFilter !== 'all') {
+        setStatusFilter('all');
+      }
 
-      // If saving real hours on a date that previously had a placeholder "NO HAY DATOS", remove that placeholder
-      const datePrefix = savedRecord.fechaIngreso.split(' ')[0];
-      if (
-        savedRecord.horas > 0 ||
-        (savedRecord.observaciones && !savedRecord.observaciones.includes('NO HAY DATOS'))
-      ) {
-        const placeholderIdx = next.findIndex(
-          (r) =>
-            r.id !== savedRecord.id &&
-            r.nombre === savedRecord.nombre &&
-            r.fechaIngreso.startsWith(datePrefix) &&
-            r.horas === 0 &&
-            r.observaciones === 'NO HAY DATOS'
-        );
-        if (placeholderIdx >= 0) {
-          next.splice(placeholderIdx, 1);
+      setFirestoreIds((prev) => new Set(prev).add(persisted.id));
+      setRecords((prev) => {
+        const next = [...prev];
+        const index = next.findIndex((r) => r.id === persisted.id);
+        if (index >= 0) {
+          next[index] = persisted;
+        } else {
+          next.push(persisted);
         }
-      }
+        return filterManagementRecords(next);
+      });
 
-      const index = next.findIndex((r) => r.id === savedRecord.id);
-      if (index >= 0) {
-        next[index] = savedRecord;
+      const yearLabel = persisted.año ? ` (${persisted.año})` : '';
+      if (keepOpenForNext) {
+        showToast('Entrada guardada en Firestore. Puedes registrar la siguiente línea.', 'success');
       } else {
-        next.push(savedRecord);
+        showToast(
+          `Registro guardado en Firestore (Semana ${persisted.semana}${yearLabel} - ${persisted.nombre})`,
+          'success'
+        );
       }
-
-      next = filterManagementRecords(next);
-      syncRecordsToServer(next);
-      return next;
-    });
-
-    const yearLabel = savedRecord.año ? ` (${savedRecord.año})` : '';
-    if (keepOpenForNext) {
-      showToast('Entrada guardada en la base de datos. Puedes registrar la siguiente línea.', 'success');
-    } else {
-      showToast(`Registro guardado exitosamente (Semana ${savedRecord.semana}${yearLabel} - ${savedRecord.nombre})`, 'success');
+    } catch (err) {
+      console.error('Error guardando registro en Firestore:', err);
+      showToast('No se pudo guardar el registro en Firestore.', 'error');
     }
   };
 
-  const handleMarkAbsence = ({
+  const handleMarkAbsence = async ({
     employees,
     dateStr,
     predio,
@@ -535,55 +466,67 @@ function ManagementApp({
     const dateTimeStr = `${d}/${m}/${y} 00:00`;
     const dateMatchPrefix = `${d}/${m}/${y}`;
 
-    setRecords((prev) => {
-      let updated = [...prev];
+    try {
+      const updatedRecords: VehicleRecord[] = [];
+      const newIds = new Set(firestoreIds);
 
-      employees.forEach((emp) => {
-        // Look for existing record for this employee on this exact date
-        const existingIndex = updated.findIndex((r) => {
-          if (r.nombre !== emp) return false;
-          const entryDateOnly = r.fechaIngreso.split(' ')[0];
-          return entryDateOnly === dateMatchPrefix;
-        });
+      for (const emp of employees) {
+        if (emp !== 'ENRIQUE GRANT' && emp !== 'LUIS E. GRANT') continue;
+        const existingRec = records.find(
+          (r) => r.nombre === emp && (r.fechaIngreso || '').split(' ')[0] === dateMatchPrefix
+        );
 
-        if (existingIndex >= 0) {
-          updated[existingIndex] = {
-            ...updated[existingIndex],
-            fechaIngreso: dateTimeStr,
-            fechaSalida: dateTimeStr,
-            horas: 0,
-            predio,
-            semana: week,
-            año: year,
-            observaciones: observacion,
-          };
-        } else {
-          const newRecord: VehicleRecord = {
-            id: `rec-abs-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            semana: week,
-            año: year,
-            dia: dayName,
-            predio,
-            fechaIngreso: dateTimeStr,
-            fechaSalida: dateTimeStr,
-            nombre: emp,
-            horas: 0,
-            observaciones: observacion,
-          };
-          updated.push(newRecord);
-        }
+        const targetRec: VehicleRecord = existingRec
+          ? {
+              ...existingRec,
+              fechaIngreso: dateTimeStr,
+              fechaSalida: dateTimeStr,
+              horas: 0,
+              predio,
+              semana: week,
+              año: year,
+              dia: dayName,
+              observaciones: observacion,
+            }
+          : {
+              id: '',
+              semana: week,
+              año: year,
+              dia: dayName,
+              predio,
+              fechaIngreso: dateTimeStr,
+              fechaSalida: dateTimeStr,
+              nombre: emp,
+              horas: 0,
+              observaciones: observacion,
+            };
+
+        const persisted = await saveManagementRecord(
+          targetRec,
+          Boolean(existingRec && firestoreIds.has(existingRec.id))
+        );
+        newIds.add(persisted.id);
+        updatedRecords.push(persisted);
+      }
+
+      setFirestoreIds(newIds);
+      setRecords((prev) => {
+        const map = new Map(prev.map((r) => [r.id, r]));
+        updatedRecords.forEach((r) => map.set(r.id, r));
+        return filterManagementRecords(Array.from(map.values()));
       });
 
-      updated = filterManagementRecords(updated);
-      syncRecordsToServer(updated);
-
-      return updated;
-    });
-
-    const weekKey = `${year}-W${String(week).padStart(2, '0')}`;
-    setSelectedWeek(weekKey);
-    const names = employees.length === 2 ? 'Enrique Grant y Luis E. Grant' : employees[0];
-    showToast(`Ausencia registrada para ${names} el ${d}/${m}/${y} (Semana ${week} de ${year} - 00:00 - 0,00 hrs)`, 'success');
+      const weekKey = `${year}-W${String(week).padStart(2, '0')}`;
+      setSelectedWeek(weekKey);
+      const names = employees.length === 2 ? 'Enrique Grant y Luis E. Grant' : employees[0];
+      showToast(
+        `Ausencia registrada en Firestore para ${names} el ${d}/${m}/${y} (Semana ${week} de ${year})`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error registrando ausencia en Firestore:', err);
+      showToast('No se pudo registrar la ausencia en Firestore.', 'error');
+    }
   };
 
   const handleExportXLSX = () => {
@@ -591,7 +534,7 @@ function ManagementApp({
     showToast('Archivo Excel (.xlsx) descargado', 'success');
   };
 
-  const handleFillWeeklyEmptyDays = () => {
+  const handleFillWeeklyEmptyDays = async () => {
     let targetWeek = 44;
     let targetYear = 2026;
 
@@ -603,36 +546,55 @@ function ManagementApp({
           targetYear = parsed.year;
         }
       } else {
-        targetWeek = typeof selectedWeek === 'number' ? selectedWeek : parseInt(String(selectedWeek), 10);
+        targetWeek =
+          typeof selectedWeek === 'number' ? selectedWeek : parseInt(String(selectedWeek), 10);
       }
     }
 
     const driversToFill: DriverName[] =
       selectedDriver === 'all' ? ['ENRIQUE GRANT', 'LUIS E. GRANT'] : [selectedDriver];
 
-    const newRecordsToAdd: VehicleRecord[] = [];
+    const existingIdSet = new Set(records.map((r) => r.id));
+    const newlyGenerated: VehicleRecord[] = [];
+
     driversToFill.forEach((driver) => {
       const filled = generateWeeklyFill(records, targetWeek, driver, targetYear);
-      newRecordsToAdd.push(...filled);
-    });
-
-    // Merge into records avoiding duplicates
-    setRecords((prev) => {
-      let next = prev.filter((r) => {
-        const rYear = r.año || getRecordYear(r.fechaIngreso || r.fechaSalida);
-        return !(r.semana === targetWeek && rYear === targetYear && driversToFill.includes(r.nombre));
+      filled.forEach((item) => {
+        if (!existingIdSet.has(item.id)) {
+          newlyGenerated.push(item);
+        }
       });
-
-      next = filterManagementRecords([...next, ...newRecordsToAdd]);
-      syncRecordsToServer(next);
-
-      return next;
     });
 
-    const weekKey = `${targetYear}-W${String(targetWeek).padStart(2, '0')}`;
-    setSelectedWeek(weekKey);
-    const driverText = selectedDriver === 'all' ? 'Enrique y Luis' : selectedDriver;
-    showToast(`Plantilla semanal completada para Semana ${targetWeek} (${targetYear}) - ${driverText}`, 'success');
+    if (newlyGenerated.length === 0) {
+      showToast(`La Semana ${targetWeek} (${targetYear}) ya tiene todos los días completos.`, 'info');
+      return;
+    }
+
+    try {
+      const persistedList: VehicleRecord[] = [];
+      const nextIds = new Set(firestoreIds);
+
+      for (const item of newlyGenerated) {
+        const persisted = await saveManagementRecord(item, false);
+        nextIds.add(persisted.id);
+        persistedList.push(persisted);
+      }
+
+      setFirestoreIds(nextIds);
+      setRecords((prev) => filterManagementRecords([...prev, ...persistedList]));
+
+      const weekKey = `${targetYear}-W${String(targetWeek).padStart(2, '0')}`;
+      setSelectedWeek(weekKey);
+      const driverText = selectedDriver === 'all' ? 'Enrique y Luis' : selectedDriver;
+      showToast(
+        `Plantilla semanal guardada en Firestore para Semana ${targetWeek} (${targetYear}) - ${driverText}`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error guardando plantilla semanal:', err);
+      showToast('No se pudo completar la plantilla semanal en Firestore.', 'error');
+    }
   };
 
   return (
@@ -664,7 +626,20 @@ function ManagementApp({
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Key Metrics Cards (Solo Enrique y Luis, sin Total General ni Por Verificar) */}
+        <div className="flex justify-end mb-3">
+          <button
+            type="button"
+            onClick={loadFromFirestore}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-xs transition-colors"
+            title="Actualizar registros desde Firestore"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? 'Actualizando...' : 'Actualizar registros'}</span>
+          </button>
+        </div>
+
+        {/* Key Metrics Cards (Solo Enrique y Luis) */}
         <StatsCards
           records={records}
           selectedWeek={selectedWeek}

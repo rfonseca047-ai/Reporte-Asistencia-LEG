@@ -1,122 +1,64 @@
 import React, { useState, useEffect } from 'react';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
 import {
   ShieldCheck,
   Lock,
   LogIn,
+  LogOut,
   MapPin,
-  Eye,
-  EyeOff,
   AlertCircle,
-  KeyRound,
   UserCheck,
   ArrowRight,
 } from 'lucide-react';
 
 interface AdminPortalViewProps {
   targetPath: '/' | '/corzo';
-  onAuthenticated: (token: string) => void;
+  authReady: boolean;
+  currentUser: User | null;
+  isUnauthorizedUser: boolean;
   onNavigate: (url: string) => void;
 }
 
 export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   targetPath,
-  onAuthenticated,
+  authReady,
+  currentUser,
+  isUnauthorizedUser,
   onNavigate,
 }) => {
-  const [checkingStatus, setCheckingStatus] = useState(true);
-  const [isConfigured, setIsConfigured] = useState<boolean>(true);
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'CONTROL DE ASISTENCIA GRANT´S — ACCESO';
-    let mounted = true;
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((data) => {
-        if (!mounted) return;
-        setIsConfigured(Boolean(data.configured));
-      })
-      .catch(() => {
-        if (mounted) setErrorMsg('No se pudo conectar con el servidor.');
-      })
-      .finally(() => {
-        if (mounted) setCheckingStatus(false);
-      });
-    return () => {
-      mounted = false;
-    };
   }, []);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setErrorMsg(null);
-    if (!password) {
-      setErrorMsg('Ingrese la clave de administrador.');
-      return;
-    }
-
     setSubmitting(true);
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.token) {
-        if (data.needsSetup) {
-          setIsConfigured(false);
-        }
-        setErrorMsg(data.error || 'Clave de administrador incorrecta.');
-        return;
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setErrorMsg('Inicio de sesión cancelado.');
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg('El navegador bloqueó la ventana de Google. Permita ventanas emergentes e intente de nuevo.');
+      } else {
+        setErrorMsg('No se pudo iniciar sesión con Google. Intente nuevamente.');
       }
-      setPassword('');
-      onAuthenticated(data.token);
-    } catch {
-      setErrorMsg('Error de conexión con el servidor.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSignOut = async () => {
     setErrorMsg(null);
-    if (password.trim().length < 4) {
-      setErrorMsg('La clave debe tener al menos 4 caracteres.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setErrorMsg('Las claves no coinciden.');
-      return;
-    }
-
-    setSubmitting(true);
     try {
-      const res = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.token) {
-        if (res.status === 403) {
-          setIsConfigured(true);
-        }
-        setErrorMsg(data.error || 'No se pudo configurar la clave.');
-        return;
-      }
-      setPassword('');
-      setConfirmPassword('');
-      onAuthenticated(data.token);
+      await signOut(auth);
     } catch {
-      setErrorMsg('Error de conexión con el servidor.');
-    } finally {
-      setSubmitting(false);
+      // ignore
     }
   };
 
@@ -149,7 +91,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   Oficiales de Seguridad — Acceso por Predio
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Seleccione la caseta correspondiente para registrar entradas y salidas en tiempo real.
+                  Seleccione la caseta correspondiente para registrar entradas y salidas directamente.
                 </p>
               </div>
             </div>
@@ -157,9 +99,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             {[
-              { num: 1, label: 'Caseta Predio 1', sub: 'T.G #1 Millenium', url: '/oficial?predio=1' },
-              { num: 2, label: 'Caseta Predio 2', sub: 'T.G #2 Millenium', url: '/oficial?predio=2' },
-              { num: 3, label: 'Caseta Predio 3', sub: 'T.G #3 Millenium', url: '/oficial?predio=3' },
+              { num: 1, label: 'Caseta Predio 1', sub: 'T.G #1 Millenium', url: '/?vista=oficial&predio=1' },
+              { num: 2, label: 'Caseta Predio 2', sub: 'T.G #2 Millenium', url: '/?vista=oficial&predio=2' },
+              { num: 3, label: 'Caseta Predio 3', sub: 'T.G #3 Millenium', url: '/?vista=oficial&predio=3' },
             ].map((booth) => (
               <button
                 key={booth.num}
@@ -187,77 +129,52 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           </div>
         </section>
 
-        {/* Section 2: Restricted Admin Panel Gate */}
+        {/* Section 2: Restricted Admin Panel Gate (Firebase Google Auth) */}
         <section className="max-w-md mx-auto w-full bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="bg-slate-900 text-white px-6 py-4 flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-              {isConfigured ? (
-                <Lock className="w-5 h-5 text-amber-400" />
-              ) : (
-                <KeyRound className="w-5 h-5 text-emerald-400" />
-              )}
+              <Lock className="w-5 h-5 text-amber-400" />
             </div>
             <div>
               <h2 className="text-sm font-black uppercase tracking-wider">
-                {isConfigured ? 'Panel de Administrador' : 'Activar Clave de Administrador'}
+                Panel de Administrador
               </h2>
               <p className="text-xs text-slate-300">
                 {targetPath === '/corzo'
-                  ? 'Acceso restringido al detalle de CORZO'
-                  : 'Acceso restringido al reporte detallado y horas'}
+                  ? 'Acceso restringido al detalle privado de CORZO'
+                  : 'Acceso restringido al reporte de gerencia y horas'}
               </p>
             </div>
           </div>
 
-          <div className="p-6">
-            {checkingStatus ? (
-              <p className="text-sm text-slate-500 text-center py-4">Verificando acceso...</p>
-            ) : !isConfigured ? (
-              <form onSubmit={handleSetup} className="space-y-4">
-                <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
-                  Primer inicio: defina la clave de administrador para proteger el panel de detalle y reportes.
+          <div className="p-6 space-y-4">
+            {!authReady ? (
+              <p className="text-sm text-slate-500 text-center py-4">Verificando sesión...</p>
+            ) : (
+              <>
+                {isUnauthorizedUser && currentUser && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 space-y-2.5 text-xs text-amber-950">
+                    <div className="flex items-start gap-2 font-bold">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        La cuenta <strong>{currentUser.email}</strong> no tiene permisos de administrador.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Cerrar sesión y usar otra cuenta</span>
+                    </button>
+                  </div>
+                )}
+
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Inicie sesión con su cuenta de Google autorizada para ver, editar y exportar los registros almacenados en Firestore.
                 </p>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Nueva Clave de Administrador
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Ingrese su clave de acceso"
-                      autoComplete="new-password"
-                      required
-                      className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 pr-10 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
-                      aria-label="Mostrar u ocultar clave"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Confirmar Clave
-                  </label>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repita la clave de acceso"
-                    autoComplete="new-password"
-                    required
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
                 {errorMsg && (
                   <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -266,57 +183,17 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 )}
 
                 <button
-                  type="submit"
+                  type="button"
                   disabled={submitting}
-                  className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span>{submitting ? 'Activando...' : 'Guardar Clave y Entrar'}</span>
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Clave de Administrador
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Ingrese su clave de acceso"
-                      autoComplete="current-password"
-                      required
-                      className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 pr-10 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
-                      aria-label="Mostrar u ocultar clave"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {errorMsg && (
-                  <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition-colors"
                 >
                   <LogIn className="w-4 h-4" />
-                  <span>{submitting ? 'Verificando...' : 'Ingresar al Panel de Detalle'}</span>
+                  <span>
+                    {submitting ? 'Conectando con Google...' : 'Ingresar con Google (Administrador)'}
+                  </span>
                 </button>
-              </form>
+              </>
             )}
           </div>
         </section>

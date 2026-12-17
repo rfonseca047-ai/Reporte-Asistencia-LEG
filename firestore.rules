@@ -1,0 +1,244 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'rfonseca047@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        isBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidDateTimeOrEmpty(val) {
+      return val is string &&
+        val.size() <= 30 &&
+        val.matches('^$|^\\d{1,2}/\\d{1,2}/\\d{4} (\\d{2}:\\d{2}(:\\d{2})?|--:--)$');
+    }
+
+    function isValidNonEmptyDateTime(val) {
+      return val is string &&
+        val.size() >= 12 &&
+        val.size() <= 30 &&
+        val.matches('^\\d{1,2}/\\d{1,2}/\\d{4} \\d{2}:\\d{2}(:\\d{2})?$');
+    }
+
+    function isValidSpanishDay(val) {
+      return val is string &&
+        val.size() <= 20 &&
+        val in ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    }
+
+    function isValidPredio(val) {
+      return val is string &&
+        val.size() <= 20 &&
+        val in ['Predio 1', 'Predio 2', 'Predio 3'];
+    }
+
+    function isValidCommonFields(data) {
+      return data.semana is int &&
+        data.semana >= 1 &&
+        data.semana <= 53 &&
+        data['año'] is int &&
+        data['año'] >= 2020 &&
+        data['año'] <= 2100 &&
+        isValidSpanishDay(data.dia) &&
+        isValidPredio(data.predio) &&
+        isValidDateTimeOrEmpty(data.fechaIngreso) &&
+        isValidDateTimeOrEmpty(data.fechaSalida) &&
+        data.horas is number &&
+        data.horas >= 0 &&
+        data.horas <= 24 &&
+        data.observaciones is string &&
+        data.observaciones.size() <= 200 &&
+        (!('tipoMovimiento' in data) || (
+          data.tipoMovimiento is string &&
+          data.tipoMovimiento.size() <= 10 &&
+          data.tipoMovimiento in ['ENTRADA', 'SALIDA']
+        )) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt', 'updatedAt'
+        ]) &&
+        data.nombre is string &&
+        data.nombre.size() <= 30 &&
+        data.nombre in ['ENRIQUE GRANT', 'LUIS E. GRANT'] &&
+        isValidCommonFields(data);
+    }
+
+    function isValidBoothAttendanceCreate(data) {
+      return data.keys().hasAll([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt'
+        ]) &&
+        data.nombre is string &&
+        data.nombre.size() <= 30 &&
+        data.nombre in ['ENRIQUE GRANT', 'LUIS E. GRANT'] &&
+        isValidCommonFields(data) &&
+        data.horas == 0 &&
+        data.tipoMovimiento in ['ENTRADA', 'SALIDA'] &&
+        data.observaciones == data.tipoMovimiento &&
+        (
+          (data.tipoMovimiento == 'ENTRADA' && isValidNonEmptyDateTime(data.fechaIngreso) && data.fechaSalida == '') ||
+          (data.tipoMovimiento == 'SALIDA' && isValidNonEmptyDateTime(data.fechaSalida) && data.fechaIngreso == '')
+        );
+    }
+
+    function isValidCorzoRecord(data) {
+      return data.keys().hasAll([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt', 'updatedAt'
+        ]) &&
+        data.nombre is string &&
+        data.nombre.size() <= 10 &&
+        data.nombre == 'CORZO' &&
+        isValidCommonFields(data);
+    }
+
+    function isValidBoothCorzoCreate(data) {
+      return data.keys().hasAll([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'createdAt'
+        ]) &&
+        data.nombre is string &&
+        data.nombre.size() <= 10 &&
+        data.nombre == 'CORZO' &&
+        isValidCommonFields(data) &&
+        data.horas == 0 &&
+        data.tipoMovimiento in ['ENTRADA', 'SALIDA'] &&
+        data.observaciones == data.tipoMovimiento &&
+        (
+          (data.tipoMovimiento == 'ENTRADA' && isValidNonEmptyDateTime(data.fechaIngreso) && data.fechaSalida == '') ||
+          (data.tipoMovimiento == 'SALIDA' && isValidNonEmptyDateTime(data.fechaSalida) && data.fechaIngreso == '')
+        );
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 120 &&
+        data.role is string &&
+        data.role.size() <= 10 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection: /attendance_records/{recordId} (Management: ENRIQUE GRANT & LUIS E. GRANT) ---
+    match /attendance_records/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(recordId) &&
+        incoming().createdAt == request.time &&
+        (
+          (isAdmin() && isValidAttendanceRecord(incoming())) ||
+          isValidBoothAttendanceCreate(incoming())
+        );
+
+      allow update: if isValidAttendanceRecord(incoming()) &&
+        isAdmin() &&
+        isValidId(recordId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // --- Collection: /corzo_records/{recordId} (Independent: CORZO only) ---
+    match /corzo_records/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(recordId) &&
+        incoming().createdAt == request.time &&
+        (
+          (isAdmin() && isValidCorzoRecord(incoming())) ||
+          isValidBoothCorzoCreate(incoming())
+        );
+
+      allow update: if isValidCorzoRecord(incoming()) &&
+        isAdmin() &&
+        isValidId(recordId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'semana', 'año', 'dia', 'predio', 'fechaIngreso', 'fechaSalida',
+          'nombre', 'horas', 'observaciones', 'tipoMovimiento', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // --- Collection: /admins/{uid} (Admin RBAC Directory) ---
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(uid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidAdminUser(incoming()) &&
+        isAdmin() &&
+        isValidId(uid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+  }
+}

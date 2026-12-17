@@ -4,6 +4,7 @@ import {
   getSpanishDay,
   formatToExcelDateTimeWithSeconds,
 } from '../utils/dateUtils';
+import { registerDirectBoothMovement } from '../services/firestoreRecords';
 import {
   ShieldCheck,
   LogIn,
@@ -51,6 +52,28 @@ function getPredioNumber(predio: BoothPredio): string {
   if (predio === 'Predio 1') return '1';
   if (predio === 'Predio 2') return '2';
   return '3';
+}
+
+function extractReadableError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.error === 'string') {
+      if (parsed.error.toLowerCase().includes('quota')) {
+        return 'Cuota diaria de Firestore alcanzada. Intente nuevamente mañana.';
+      }
+      if (parsed.error.toLowerCase().includes('offline')) {
+        return 'Sin conexión a internet. Verifique su señal e intente de nuevo.';
+      }
+      return `No se pudo guardar en Firestore: ${parsed.error}`;
+    }
+  } catch {
+    // not JSON
+  }
+  if (raw.toLowerCase().includes('quota')) {
+    return 'Cuota diaria de Firestore alcanzada. Intente nuevamente mañana.';
+  }
+  return 'No se pudo guardar el registro en Firestore. Intente nuevamente.';
 }
 
 interface OficialViewProps {
@@ -156,35 +179,18 @@ export const OficialView: React.FC<OficialViewProps> = ({ urlSearch, onNavigate 
     )}:${String(now.getSeconds()).padStart(2, '0')}`;
 
     try {
-      const res = await fetch('/api/oficial/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employee,
-          tipoMovimiento,
-          predio: selectedPredio,
-          timestampData: {
-            semana: week,
-            año: year,
-            dia,
-            dateTimeStr,
-          },
-        }),
+      await registerDirectBoothMovement({
+        employee,
+        tipoMovimiento,
+        predio: selectedPredio,
+        semana: week,
+        año: year,
+        dia,
+        dateTimeStr,
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        // Release lock on failure so the officer can retry immediately
-        lockRef.current[employee] = 0;
-        setLockedUntil((prev) => ({ ...prev, [employee]: 0 }));
-        setErrorBanner(data.error || 'No se pudo guardar el registro. Intente nuevamente.');
-        setTimeout(() => setErrorBanner(null), 3500);
-        return;
-      }
 
       const displayName = EMPLOYEE_DISPLAY_NAME[employee];
       const confirmedAt = Date.now();
-      // Keep 3-second double-tap lock and show clear 3-second confirmation
       const lockUntil = confirmedAt + 3000;
       lockRef.current[employee] = lockUntil;
       setLockedUntil((prev) => ({ ...prev, [employee]: lockUntil }));
@@ -196,11 +202,11 @@ export const OficialView: React.FC<OficialViewProps> = ({ urlSearch, onNavigate 
         expiresAt: confirmedAt + 3000,
       });
     } catch (err) {
-      console.error('Error registrando movimiento:', err);
+      console.error('Error registrando movimiento en Firestore:', err);
       lockRef.current[employee] = 0;
       setLockedUntil((prev) => ({ ...prev, [employee]: 0 }));
-      setErrorBanner('Error de conexión con el servidor. Verifique su internet.');
-      setTimeout(() => setErrorBanner(null), 3500);
+      setErrorBanner(extractReadableError(err));
+      setTimeout(() => setErrorBanner(null), 4500);
     } finally {
       setSubmittingKey(null);
     }
