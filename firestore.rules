@@ -29,7 +29,7 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return isVerifiedEmail() && request.auth.token.email == 'rfonseca047@gmail.com';
+      return isVerifiedEmail() && request.auth.token.email.lower() == 'rfonseca047@gmail.com';
     }
 
     function isAdmin() {

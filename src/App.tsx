@@ -67,6 +67,7 @@ function resolveActiveView(pathname: string, search: string): '/' | '/corzo' | '
 function AppShell() {
   const [route, setRoute] = useState<{ pathname: string; search: string }>(() => parseLocationRoute());
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [checkingAdmin, setCheckingAdmin] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
 
@@ -78,19 +79,30 @@ function AppShell() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (user) {
+  const verifyUserAdmin = useCallback(async (user: User | null) => {
+    setCurrentUser(user);
+    if (user) {
+      setCheckingAdmin(true);
+      try {
         const authorized = await isAuthorizedAdmin(user);
         setIsAdminUser(authorized);
-      } else {
-        setIsAdminUser(false);
+      } finally {
+        setCheckingAdmin(false);
+        setAuthReady(true);
       }
+    } else {
+      setIsAdminUser(false);
+      setCheckingAdmin(false);
       setAuthReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      void verifyUserAdmin(user);
     });
     return unsubscribe;
-  }, []);
+  }, [verifyUserAdmin]);
 
   const navigateTo = useCallback((url: string) => {
     window.history.pushState({}, '', url);
@@ -115,13 +127,16 @@ function AppShell() {
   }
 
   // Detail panels (/ and /corzo or /?vista=corzo) require verified Administrator Firebase Auth
-  if (!authReady || !currentUser || !isAdminUser) {
+  if (!authReady || checkingAdmin || !currentUser || !isAdminUser) {
     return (
       <AdminPortalView
         targetPath={activeView === '/corzo' ? '/corzo' : '/'}
-        authReady={authReady}
+        authReady={authReady && !checkingAdmin}
         currentUser={currentUser}
-        isUnauthorizedUser={Boolean(authReady && currentUser && !isAdminUser)}
+        isUnauthorizedUser={Boolean(authReady && !checkingAdmin && currentUser && !isAdminUser)}
+        onSignedIn={(user) => {
+          void verifyUserAdmin(user);
+        }}
         onNavigate={navigateTo}
       />
     );

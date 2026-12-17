@@ -37,10 +37,16 @@ const NON_EMPTY_DATETIME_REGEX = /^\d{1,2}\/\d{1,2}\/\d{4} \d{2}:\d{2}(:\d{2})?$
 
 export async function isAuthorizedAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
+  const userEmail = (
+    user.email ||
+    user.providerData?.find((p) => Boolean(p?.email))?.email ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  if (userEmail === BOOTSTRAP_ADMIN_EMAIL) {
     return true;
   }
-  const path = `${ADMINS_COLLECTION}/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, ADMINS_COLLECTION, user.uid));
     return snap.exists() && snap.data()?.role === 'admin';

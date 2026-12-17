@@ -10,6 +10,8 @@ import {
   AlertCircle,
   UserCheck,
   ArrowRight,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 interface AdminPortalViewProps {
@@ -17,7 +19,14 @@ interface AdminPortalViewProps {
   authReady: boolean;
   currentUser: User | null;
   isUnauthorizedUser: boolean;
+  onSignedIn?: (user: User) => void;
   onNavigate: (url: string) => void;
+}
+
+interface AuthErrorState {
+  message: string;
+  code?: string;
+  unauthorizedDomain?: string;
 }
 
 export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
@@ -25,28 +34,73 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   authReady,
   currentUser,
   isUnauthorizedUser,
+  onSignedIn,
   onNavigate,
 }) => {
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AuthErrorState | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   useEffect(() => {
     document.title = 'CONTROL DE ASISTENCIA GRANT´S — ACCESO';
   }, []);
 
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handleGoogleSignIn = async () => {
-    setErrorMsg(null);
+    setErrorState(null);
     setSubmitting(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleProvider);
+      if (result.user && onSignedIn) {
+        onSignedIn(result.user);
+      }
     } catch (err: unknown) {
+      console.error('Firebase Google Sign-In error:', err);
       const code = (err as { code?: string })?.code || '';
+      const rawMessage = err instanceof Error ? err.message : String(err);
+
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setErrorMsg('Inicio de sesión cancelado.');
+        setErrorState({
+          code,
+          message: 'Inicio de sesión cancelado. Vuelva a tocar el botón y seleccione su cuenta de Google.',
+        });
       } else if (code === 'auth/popup-blocked') {
-        setErrorMsg('El navegador bloqueó la ventana de Google. Permita ventanas emergentes e intente de nuevo.');
+        setErrorState({
+          code,
+          message:
+            'El navegador bloqueó la ventana emergente de Google. Habilite ventanas emergentes para este sitio e intente nuevamente.',
+        });
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorState({
+          code,
+          unauthorizedDomain: window.location.hostname,
+          message: `Este dominio (${window.location.hostname}) aún no está autorizado en Firebase Authentication.`,
+        });
+      } else if (code === 'auth/operation-not-allowed') {
+        setErrorState({
+          code,
+          message:
+            'El inicio de sesión con Google no está habilitado en Firebase Console (Authentication -> Sign-in method -> Google).',
+        });
+      } else if (code === 'auth/network-request-failed') {
+        setErrorState({
+          code,
+          message: 'Error de red al conectar con Google. Verifique su conexión a internet e intente nuevamente.',
+        });
       } else {
-        setErrorMsg('No se pudo iniciar sesión con Google. Intente nuevamente.');
+        setErrorState({
+          code: code || 'error',
+          message: `No se pudo iniciar sesión con Google (${code || rawMessage}).`,
+        });
       }
     } finally {
       setSubmitting(false);
@@ -54,7 +108,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   };
 
   const handleSignOut = async () => {
-    setErrorMsg(null);
+    setErrorState(null);
     try {
       await signOut(auth);
     } catch {
@@ -157,7 +211,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                     <div className="flex items-start gap-2 font-bold">
                       <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <span>
-                        La cuenta <strong>{currentUser.email}</strong> no tiene permisos de administrador.
+                        La cuenta <strong>{currentUser.email || 'actual'}</strong> no tiene permisos de administrador. Use la cuenta autorizada (<strong>rfonseca047@gmail.com</strong>).
                       </span>
                     </div>
                     <button
@@ -166,7 +220,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold transition-colors"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      <span>Cerrar sesión y usar otra cuenta</span>
+                      <span>Cerrar sesión y cambiar de cuenta</span>
                     </button>
                   </div>
                 )}
@@ -175,10 +229,48 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   Inicie sesión con su cuenta de Google autorizada para ver, editar y exportar los registros almacenados en Firestore.
                 </p>
 
-                {errorMsg && (
-                  <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{errorMsg}</span>
+                {errorState && (
+                  <div className="rounded-xl text-xs text-rose-800 bg-rose-50 border border-rose-200 p-3.5 space-y-2.5">
+                    <div className="flex items-start gap-2 font-semibold">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                      <span>{errorState.message}</span>
+                    </div>
+
+                    {errorState.unauthorizedDomain && (
+                      <div className="bg-white border border-rose-200 rounded-lg p-2.5 space-y-2 text-[11px] text-slate-700">
+                        <p className="font-semibold text-slate-900">
+                          Cómo autorizar este dominio en Firebase:
+                        </p>
+                        <ol className="list-decimal list-inside space-y-1">
+                          <li>
+                            Abra <strong>Firebase Console → Authentication → Settings → Authorized domains</strong>.
+                          </li>
+                          <li>
+                            Toque <strong>Add domain</strong> y pegue exactamente:
+                          </li>
+                        </ol>
+                        <div className="flex items-center justify-between gap-2 bg-slate-100 border border-slate-200 rounded-md px-2.5 py-1.5 font-mono text-xs text-slate-900">
+                          <span className="truncate">{errorState.unauthorizedDomain}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyDomain(errorState.unauthorizedDomain!)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold shrink-0"
+                          >
+                            {copiedDomain ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
